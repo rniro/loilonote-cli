@@ -35,6 +35,7 @@
 | GET | `/api/courses/{id}` | 授業の詳細（`document_groups`） |
 | GET | `/api/document_groups/{gid}/contents` | 資料箱のフォルダ内容 |
 | GET | `/api/documents/{id}` | 資料のダウンロード（`.lnfragment` など） |
+| GET | `/api/assets/{remote_id}` | カード内ファイル（PDF・画像）のダウンロード（302 → 署名付き URL） |
 | GET | `/api/courses/{id}/timeline_entries?count=100` | タイムライン |
 | POST | `/api/courses/{c}/submissions/{n}/v2` | 提出 |
 | POST | `/api/generic_files?extension=.png` | サムネイル画像のアップロード |
@@ -156,6 +157,38 @@ annotation_thumbnails : []
 ```
 
 サムネイルは `POST /api/generic_files?extension=.png` に PNG を送り、返った `id` を使う。
+
+## カード（frame）の構造（実機で確認）
+
+```json
+{
+  "id": "DF27E5B6-...",
+  "type": "pdf",
+  "content": {
+    "backcolor": "#00FFFFFF",
+    "size": { "width": 1024, "height": 768 },
+    "asset": { "remote_id": "25054285-...", "extension": ".pdf", "description": "故郷（本文）" },
+    "page_index": 0, "page_size": { "width": 841.92, "height": 595.32 }
+  },
+  "metadata": { "author": { "id": 20584980, "name": "..." }, "position": { "left": 0, "top": 0 } },
+  "gadgets": {
+    "title": { "text": "...", "font_size": 30, "enable_hanging_punctuation": true },
+    "bgm": { "play": "continue" },
+    "drawn": { "asset": { "remote_id": "...", "extension": ".lnstroke" } }
+  }
+}
+```
+
+| `type` | `content` の主なキー | 表示に使うもの |
+|---|---|---|
+| `title` | `backcolor`, `size` | `gadgets.title.text` |
+| `pdf` | `asset`, `page_index`, `page_size` | `asset.description` / ページ番号 |
+| `web` | `uri`, `asset` | `uri` |
+| `quiz` | `title`, `question_count`, `preset`, `quiz_id` | タイトル・問題数 |
+| 画像など | `asset` | `asset.description` / `extension` |
+
+PDF は 1 ページ = 1 カードで、同じ `asset.remote_id` を共有する。
+`GET /api/assets/{remote_id}` は PDF 全体を返す（ページ単位ではない）。
 
 ## 罠
 

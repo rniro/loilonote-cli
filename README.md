@@ -25,6 +25,8 @@
 | `loilonote dump <noteId> [--out file]` | `.lnnote` を保存 |
 | `loilonote open <file>` | ローカルの `.lnnote` / `.lnfragment` を表示 |
 | `loilonote find <noteId> <keyword>` | カード本文を検索 |
+| `loilonote assets <noteId>` | カード内のファイル（PDF・画像）一覧 |
+| `loilonote asset <noteId> <index>` | カードのファイルを保存（index は 0 始まり） |
 | `loilonote fragment <noteId>` | 提出用 `.lnfragment` を作る |
 | `loilonote check <noteId\|file>` | 提出できる構造か確認 |
 | `loilonote submit <noteId> <courseId> <n>` | 提出（既定はドライラン、`--send` で送信） |
@@ -46,6 +48,8 @@ loilonote body 87654321            # body 全体を JSON で
 loilonote open 87654321.lnnote     # 手元のファイルを表示
 loilonote doc 275081815            # 資料（.lnfragment）のカード
 loilonote find 87654321 キーワード  # カード本文を検索
+loilonote assets 87654321          # PDF などの一覧（index / 拡張子 / 説明 / remote_id）
+loilonote asset 87654321 1         # 2 番目のカードの PDF を保存
 ```
 
 ### 提出する

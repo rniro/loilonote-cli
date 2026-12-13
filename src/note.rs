@@ -186,6 +186,17 @@ pub struct Card {
     pub author: Option<String>,
     pub texts: Vec<String>,
     pub other_gadgets: Vec<String>,
+    /// カードの要約（quiz のタイトル、pdf の説明、web の URL など）
+    pub detail: Option<String>,
+    /// `content.asset`（PDF・画像・web などが持つファイル参照）
+    pub asset: Option<Asset>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Asset {
+    pub remote_id: String,
+    pub extension: Option<String>,
+    pub description: Option<String>,
 }
 
 /// JS 版 `cardsOf` と同じ規則でカードを並べる
@@ -232,14 +243,34 @@ pub fn cards_of(body: &Value) -> Vec<Card> {
                     }
                 }
             }
+            let kind = f
+                .get("type")
+                .and_then(|t| t.as_str())
+                .unwrap_or("?")
+                .to_string();
+            let content = f.get("content");
+            let asset = content
+                .and_then(|c| c.get("asset"))
+                .and_then(|a| a.get("remote_id"))
+                .and_then(|id| id.as_str())
+                .map(|id| Asset {
+                    remote_id: id.to_string(),
+                    extension: content
+                        .and_then(|c| c.get("asset"))
+                        .and_then(|a| a.get("extension"))
+                        .and_then(|e| e.as_str())
+                        .map(str::to_string),
+                    description: content
+                        .and_then(|c| c.get("asset"))
+                        .and_then(|a| a.get("description"))
+                        .and_then(|d| d.as_str())
+                        .map(str::to_string),
+                });
+
             Card {
                 index,
                 id: f.get("id").and_then(|i| i.as_str()).map(str::to_string),
-                kind: f
-                    .get("type")
-                    .and_then(|t| t.as_str())
-                    .unwrap_or("?")
-                    .to_string(),
+                kind: kind.clone(),
                 author: f
                     .get("metadata")
                     .and_then(|m| m.get("author"))
@@ -248,9 +279,59 @@ pub fn cards_of(body: &Value) -> Vec<Card> {
                     .map(str::to_string),
                 texts,
                 other_gadgets,
+                detail: card_detail(&kind, content, asset.as_ref()),
+                asset,
             }
         })
         .collect()
+}
+
+/// カードの種類ごとの要約を作る（`read` の 2 行目に出す）
+fn card_detail(kind: &str, content: Option<&Value>, asset: Option<&Asset>) -> Option<String> {
+    let c = content?;
+    let mut parts: Vec<String> = Vec::new();
+
+    match kind {
+        "quiz" => {
+            if let Some(t) = c.get("title").and_then(|v| v.as_str()) {
+                if !t.trim().is_empty() {
+                    parts.push(t.to_string());
+                }
+            }
+            if let Some(n) = c.get("question_count").and_then(|v| v.as_u64()) {
+                parts.push(format!("{n}問"));
+            }
+            if let Some(p) = c.get("preset").and_then(|v| v.as_str()) {
+                parts.push(p.to_string());
+            }
+        }
+        _ => {
+            if let Some(a) = asset {
+                if let Some(d) = &a.description {
+                    if !d.trim().is_empty() {
+                        parts.push(d.clone());
+                    }
+                }
+                if let Some(ext) = &a.extension {
+                    parts.push(ext.clone());
+                }
+                if let Some(page) = c.get("page_index").and_then(|v| v.as_u64()) {
+                    parts.push(format!("{}ページ目", page + 1));
+                }
+            }
+            if let Some(uri) = c.get("uri").and_then(|v| v.as_str()) {
+                if !parts.iter().any(|p| p == uri) {
+                    parts.push(uri.to_string());
+                }
+            }
+        }
+    }
+
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("・"))
+    }
 }
 
 // ---------------- .lnfragment（提出・資料） ----------------
@@ -635,6 +716,21 @@ mod tests {
             .is_empty());
         // quiz を含む b は残っていないので features は sheet のみ
         assert_eq!(frag["entire_body"]["features"], json!(["sheet"]));
+    }
+
+    #[test]
+    fn reads_card_content_and_assets() {
+        let body = json!({ "data": { "frames": [
+            { "id": "a", "type": "pdf", "gadgets": {},
+              "content": { "asset": { "remote_id": "r1", "extension": ".pdf", "description": "資料" },
+                           "page_index": 2 } },
+            { "id": "b", "type": "quiz", "gadgets": {},
+              "content": { "title": "小テスト", "question_count": 3, "preset": "survey" } }
+        ]}});
+        let cards = cards_of(&body);
+        assert_eq!(cards[0].asset.as_ref().unwrap().remote_id, "r1");
+        assert_eq!(cards[0].detail.as_deref(), Some("資料・.pdf・3ページ目"));
+        assert_eq!(cards[1].detail.as_deref(), Some("小テスト・3問・survey"));
     }
 
     #[test]

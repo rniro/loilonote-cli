@@ -415,6 +415,11 @@ impl Api {
         self.get_bytes(&format!("/api/documents/{doc_id}"))
     }
 
+    /// カード内のファイル（`content.asset.remote_id`）をダウンロードする
+    pub fn download_asset(&self, remote_id: &str) -> Result<Vec<u8>> {
+        self.get_bytes(&format!("/api/assets/{remote_id}"))
+    }
+
     // ---------------- 提出 ----------------
 
     /// サムネイルなどのファイルをアップロードし、`{ id, ... }` を返す
@@ -590,6 +595,12 @@ pub fn note_json(note: &Note, note_id: &str) -> Value {
             "author": c.author,
             "texts": c.texts,
             "otherGadgets": c.other_gadgets,
+            "detail": c.detail,
+            "asset": c.asset.as_ref().map(|a| json!({
+                "remoteId": a.remote_id,
+                "extension": a.extension,
+                "description": a.description,
+            })),
         })).collect::<Vec<_>>(),
     })
 }

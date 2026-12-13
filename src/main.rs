@@ -193,6 +193,97 @@ fn run() -> Result<()> {
             }
         }
 
+        "assets" => {
+            need(rest, 1, "loilonote assets <noteId> [--json]")?;
+            let api = Api::new(token::get(&paths, false)?)?;
+            let note = api.download_note(&rest[0])?;
+            let body = unwrap_body(note.body);
+            let cards = cards_of(&body);
+            let rows: Vec<serde_json::Value> = cards
+                .iter()
+                .filter_map(|c| {
+                    c.asset.as_ref().map(|a| {
+                        json!({
+                            "index": c.index,
+                            "type": c.kind,
+                            "id": c.id,
+                            "extension": a.extension,
+                            "description": a.description,
+                            "remoteId": a.remote_id,
+                        })
+                    })
+                })
+                .collect();
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&rows)?);
+                return Ok(());
+            }
+            if rows.is_empty() {
+                println!("ファイルを持つカードはありません");
+            }
+            for r in &rows {
+                println!(
+                    "{}\t{}\t{}\t{}\t{}",
+                    r["index"],
+                    r["type"].as_str().unwrap_or("?"),
+                    r["extension"].as_str().unwrap_or("-"),
+                    truncate(r["description"].as_str().unwrap_or(""), 40),
+                    r["remoteId"].as_str().unwrap_or("-")
+                );
+            }
+        }
+
+        "asset" => {
+            need(rest, 2, "loilonote asset <noteId> <index> [--out file]")?;
+            let index: usize = rest[1]
+                .parse()
+                .map_err(|_| anyhow!("index は 0 以上の整数: {}", rest[1]))?;
+            let mut out: Option<String> = None;
+            let mut i = 2;
+            while i < rest.len() {
+                if rest[i] == "--out" && i + 1 < rest.len() {
+                    out = Some(rest[i + 1].clone());
+                    i += 2;
+                } else if let Some(v) = rest[i].strip_prefix("--out=") {
+                    out = Some(v.to_string());
+                    i += 1;
+                } else {
+                    return Err(anyhow!("不明な引数: {}", rest[i]));
+                }
+            }
+
+            let api = Api::new(token::get(&paths, false)?)?;
+            let note = api.download_note(&rest[0])?;
+            let body = unwrap_body(note.body);
+            let cards = cards_of(&body);
+            let card = cards
+                .get(index)
+                .ok_or_else(|| anyhow!("カード {index} がありません（全 {} 枚）", cards.len()))?;
+            let asset = card
+                .asset
+                .as_ref()
+                .ok_or_else(|| anyhow!("カード {index} はファイルを持っていません"))?;
+
+            let ext = asset.extension.clone().unwrap_or_default();
+            let ext = if !ext.is_empty() && !ext.starts_with('.') {
+                format!(".{ext}")
+            } else {
+                ext
+            };
+            let path = out.unwrap_or_else(|| format!("{}{ext}", asset.remote_id));
+            let bytes = api.download_asset(&asset.remote_id)?;
+            std::fs::write(&path, &bytes)?;
+            println!(
+                "保存しました: {path}（{} バイト）{}",
+                bytes.len(),
+                asset
+                    .description
+                    .as_ref()
+                    .map(|d| format!(" — {d}"))
+                    .unwrap_or_default()
+            );
+        }
+
         "open" => {
             need(rest, 1, "loilonote open <file.lnnote> [--inspect]")?;
             let raw = std::fs::read(&rest[0])?;
@@ -716,7 +807,10 @@ fn print_cards(body: &serde_json::Value, label: &str, version: &str) {
                 .map(|a| format!(" by {a}"))
                 .unwrap_or_default()
         );
-        if c.texts.is_empty() {
+        if let Some(d) = &c.detail {
+            println!("  → {d}");
+        }
+        if c.texts.is_empty() && c.detail.is_none() {
             println!(
                 "  (テキストなし){}",
                 if c.other_gadgets.is_empty() {
@@ -880,6 +974,13 @@ fn value_text(v: &serde_json::Value) -> String {
     }
 }
 
+fn unwrap_body(body: serde_json::Value) -> serde_json::Value {
+    match body.get("entire_body").cloned() {
+        Some(inner) => inner,
+        None => body,
+    }
+}
+
 fn truncate(s: &str, max: usize) -> String {
     let mut out: String = s.chars().take(max).collect();
     if s.chars().count() > max {
@@ -990,6 +1091,8 @@ fn print_help() {
   loilonote dump <noteId> [--out file]       .lnnote を保存
   loilonote open <file> [--inspect]          ローカルの .lnnote / .lnfragment を表示
   loilonote find <noteId> <keyword>          カード本文を検索
+  loilonote assets <noteId> [--json]         カード内のファイル一覧
+  loilonote asset <noteId> <index> [--out f] ファイルを保存（index は 0 始まり）
 
 書き込み:
   loilonote new <courseId> <name> [text...]           新規ノート
