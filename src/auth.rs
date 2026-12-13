@@ -3,14 +3,24 @@
 use std::time::Duration;
 
 use anyhow::{anyhow, Result};
+use base64::Engine as _;
+use serde_json::Value;
 
 use crate::api::{cookie_header, load_cookies, save_cookies, verify_token};
 use crate::browser::Browser;
 use crate::config::{Paths, APP_URL, LOGIN_URL};
 use crate::token;
 
-/// ヘッドレスでアプリを開き、API が通る auth_token を取り直す
+/// ヘッドレスでアプリを開き、API が通る auth_token を取り直す。
+///
+/// まず保存済みの `connect.sid` Cookie で `/_/` を取得し、HTML の
+/// `initial-state` からトークンを取り出す（ブラウザ不要）。
+/// セッションが切れている場合だけ Chromium を起動する。
 pub fn refresh(paths: &Paths) -> Result<String> {
+    if let Some(tk) = token_from_session(paths) {
+        token::save(paths, &tk)?;
+        return Ok(tk);
+    }
     if !paths.profile().exists() {
         return Err(anyhow!(
             "未ログインです。まず `loilonote login` を実行してください"
@@ -31,6 +41,81 @@ pub fn refresh(paths: &Paths) -> Result<String> {
     })();
     b.close();
     result
+}
+
+/// 保存済み Cookie でアプリの初期HTMLを取得し、`initial-state` から
+/// `authToken` を取り出す（ブラウザを起動しない）
+fn token_from_session(paths: &Paths) -> Option<String> {
+    let cookies = load_cookies(paths);
+    if cookies.is_empty() {
+        return None;
+    }
+    let http = reqwest::blocking::Client::builder()
+        .user_agent(concat!("loilonote-rs/", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(30))
+        .build()
+        .ok()?;
+    let res = http
+        .get(APP_URL)
+        .header("Cookie", cookie_header(&cookies))
+        .send()
+        .ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    let html = res.text().ok()?;
+    let tk = extract_auth_token(&html)?;
+    verify_token(&tk).then_some(tk)
+}
+
+/// `<script id="initial-state" data-json="...">` から authToken を取り出す。
+///
+/// 値は「URLエンコード → Base64 → URLエンコードされた JSON」の二重構造。
+fn extract_auth_token(html: &str) -> Option<String> {
+    let at = html.find("id=\"initial-state\"")?;
+    let rest = &html[at..];
+    let start = rest.find("data-json=\"")? + "data-json=\"".len();
+    let rest = &rest[start..];
+    let end = rest.find('"')?;
+    let encoded = &rest[..end];
+
+    let b64 = percent_decode(encoded).ok()?;
+    let raw = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
+    let json = percent_decode(std::str::from_utf8(&raw).ok()?).ok()?;
+    let state: Value = serde_json::from_str(&json).ok()?;
+    state
+        .get("authToken")
+        .and_then(|v| v.as_str())
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+}
+
+fn percent_decode(s: &str) -> Result<String> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return Err(anyhow!("% の後が足りません"));
+            }
+            out.push(hex(bytes[i + 1])? * 16 + hex(bytes[i + 2])?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).map_err(|e| anyhow!("URLデコードに失敗: {e}"))
+}
+
+fn hex(c: u8) -> Result<u8> {
+    match c {
+        b'0'..=b'9' => Ok(c - b'0'),
+        b'a'..=b'f' => Ok(c - b'a' + 10),
+        b'A'..=b'F' => Ok(c - b'A' + 10),
+        _ => Err(anyhow!("16進数ではありません: {}", c as char)),
+    }
 }
 
 /// ブラウザを開いて人間にログインしてもらい、完了を検知して保存する
@@ -116,4 +201,52 @@ pub fn cookies_for_api(paths: &Paths) -> Result<String> {
     })();
     b.close();
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::engine::general_purpose::STANDARD;
+
+    fn encode_state(json: &str) -> String {
+        let inner = json
+            .bytes()
+            .map(|b| {
+                if b.is_ascii_alphanumeric() {
+                    (b as char).to_string()
+                } else {
+                    format!("%{b:02X}")
+                }
+            })
+            .collect::<String>();
+        let b64 = STANDARD.encode(inner);
+        b64.bytes()
+            .map(|b| {
+                if b.is_ascii_alphanumeric() {
+                    (b as char).to_string()
+                } else {
+                    format!("%{b:02X}")
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn extracts_token_from_initial_state() {
+        let encoded = encode_state(r#"{"authToken":"abc123","userInfo":{}}"#);
+        let html =
+            format!(r#"<html><script id="initial-state" data-json="{encoded}"></script></html>"#);
+        assert_eq!(extract_auth_token(&html).as_deref(), Some("abc123"));
+    }
+
+    #[test]
+    fn rejects_missing_initial_state() {
+        assert!(extract_auth_token("<html>login</html>").is_none());
+    }
+
+    #[test]
+    fn decodes_percent_escapes() {
+        assert_eq!(percent_decode("%7B%22a%22%3A1%7D").unwrap(), r#"{"a":1}"#);
+        assert!(percent_decode("%2").is_err());
+    }
 }

@@ -111,6 +111,7 @@ cargo install --path .
 
 ```sh
 loilonote login          # 初回だけ。ブラウザでログインするとトークンを保存
+loilonote refresh        # トークン更新（セッションCookieがあればブラウザ不要）
 loilonote courses        # 授業IDを確認
 loilonote notes 12345678 # ノートIDを確認
 loilonote read 87654321  # カードを読む
@@ -138,9 +139,12 @@ loilonote append 87654321 12345678 "追加のメモ"
 
 ## 仕組み
 
-- ログインとトークン取得: Chromium を `--remote-debugging-port=0` で起動し、
+- ログイン: Chromium を `--remote-debugging-port=0` で起動し、
   DevTools Protocol の `Network.requestWillBeSent` から `auth_token` を拾う。
   保存前に `/api/courses/v3` で実際に通るか検証する。
+- トークン更新: 保存済みの `connect.sid` Cookie で `https://loilonote.app/_/` を取得し、
+  HTML の `<script id="initial-state" data-json="...">` から `authToken` を取り出す
+  （ブラウザ不要）。セッションが切れている場合だけ Chromium にフォールバックする。
 - API: `https://n.loilo.tv`（`auth_token` をクエリに付与）
 - ノート: `.lnnote`（ZIP。`version` / `header` / `body` の 3 エントリ）
 
