@@ -1,5 +1,7 @@
 # loilonote
 
+[![npm](https://img.shields.io/npm/v/loilonote-cli.svg)](https://www.npmjs.com/package/loilonote-cli)
+
 ロイロノートの授業・ノート・カードをターミナルから読み書きする非公式 CLI（Rust）。
 
 > 非公式です。ロイロノートおよび LoiLo 社とは一切関係ありません。

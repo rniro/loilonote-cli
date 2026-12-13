@@ -1,5 +1,7 @@
 # loilonote
 
+[![npm](https://img.shields.io/npm/v/loilonote-cli.svg)](https://www.npmjs.com/package/loilonote-cli)
+
 An unofficial command-line client for LoiLoNote School (Rust).
 Read and write courses, notes and cards from a terminal.
 
