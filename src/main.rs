@@ -85,8 +85,17 @@ fn run() -> Result<()> {
             }
         }
         "refresh" => {
-            let tk = auth::refresh(&paths)?;
-            println!("トークンを更新しました: {}…", &tk[..tk.len().min(6)]);
+            let (tk, method) = auth::refresh_with_method(&paths)?;
+            match method {
+                auth::RefreshMethod::Session => println!(
+                    "✓ セッションCookieから更新しました（{}…・ブラウザ不要）",
+                    &tk[..tk.len().min(6)]
+                ),
+                auth::RefreshMethod::Browser => println!(
+                    "✓ ブラウザで再ログインして更新しました（{}…）",
+                    &tk[..tk.len().min(6)]
+                ),
+            }
         }
 
         // ---------------- 読み取り ----------------
@@ -1600,8 +1609,8 @@ fn print_help() {
 
 認証:
   loilonote login      ブラウザでログイン
-  loilonote status     ログイン状態
-  loilonote refresh    トークン取り直し
+  loilonote status     セッション / token / API を確認
+  loilonote refresh    トークン更新（Cookie があればブラウザ不要）
   loilonote logout     ログイン情報を削除
 
 環境変数:

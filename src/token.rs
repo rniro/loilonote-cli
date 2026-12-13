@@ -25,6 +25,11 @@ fn now() -> u64 {
 
 pub fn save(paths: &Paths, token: &str) -> Result<()> {
     std::fs::create_dir_all(&paths.home)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&paths.home, std::fs::Permissions::from_mode(0o700));
+    }
     let cache = TokenCache {
         token: token.to_string(),
         expires_at: now() + TTL_SECS,

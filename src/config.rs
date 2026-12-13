@@ -44,6 +44,13 @@ impl Paths {
     pub fn ensure(&self) -> Result<()> {
         std::fs::create_dir_all(self.profile())?;
         std::fs::create_dir_all(self.backups())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for dir in [&self.home, &self.backups()] {
+                let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+            }
+        }
         Ok(())
     }
 }

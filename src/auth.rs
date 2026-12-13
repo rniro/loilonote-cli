@@ -11,15 +11,27 @@ use crate::browser::Browser;
 use crate::config::{Paths, APP_URL, LOGIN_URL};
 use crate::token;
 
+/// トークン更新の方法
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefreshMethod {
+    /// 保存済みの connect.sid から取得（ブラウザ不要）
+    Session,
+    /// セッションが切れていたので Chromium で取り直した
+    Browser,
+}
+
 /// ヘッドレスでアプリを開き、API が通る auth_token を取り直す。
-///
+pub fn refresh(paths: &Paths) -> Result<String> {
+    Ok(refresh_with_method(paths)?.0)
+}
+
 /// まず保存済みの `connect.sid` Cookie で `/_/` を取得し、HTML の
 /// `initial-state` からトークンを取り出す（ブラウザ不要）。
 /// セッションが切れている場合だけ Chromium を起動する。
-pub fn refresh(paths: &Paths) -> Result<String> {
+pub fn refresh_with_method(paths: &Paths) -> Result<(String, RefreshMethod)> {
     if let Some(tk) = token_from_session(paths) {
         token::save(paths, &tk)?;
-        return Ok(tk);
+        return Ok((tk, RefreshMethod::Session));
     }
     if !paths.profile().exists() {
         return Err(anyhow!(
@@ -27,7 +39,7 @@ pub fn refresh(paths: &Paths) -> Result<String> {
         ));
     }
     let mut b = Browser::launch(&paths.profile(), true)?;
-    let result = (|| -> Result<String> {
+    let result = (|| -> Result<(String, RefreshMethod)> {
         b.navigate(APP_URL)?;
         let tk = b
             .wait_for_token(Duration::from_secs(60), verify_token)?
@@ -37,7 +49,7 @@ pub fn refresh(paths: &Paths) -> Result<String> {
         token::save(paths, &tk)?;
         let cookies = b.cookies(&["https://n.loilo.tv", "https://loilonote.app"])?;
         save_cookies(paths, &cookies)?;
-        Ok(tk)
+        Ok((tk, RefreshMethod::Browser))
     })();
     b.close();
     result
@@ -90,6 +102,14 @@ fn extract_auth_token(html: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+fn timeout_label(secs: u64) -> String {
+    if secs < 60 {
+        format!("{secs}秒")
+    } else {
+        format!("{}分", secs.div_ceil(60))
+    }
+}
+
 fn percent_decode(s: &str) -> Result<String> {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -121,7 +141,6 @@ fn hex(c: u8) -> Result<u8> {
 /// ブラウザを開いて人間にログインしてもらい、完了を検知して保存する
 pub fn login(paths: &Paths) -> Result<String> {
     paths.ensure()?;
-    let mut b = Browser::launch(&paths.profile(), false)?;
 
     println!("─────────────────────────────────────────────");
     println!(" Chromium でログインしてください（Chrome のインストールは不要）。");
@@ -130,19 +149,27 @@ pub fn login(paths: &Paths) -> Result<String> {
     println!("   ・ロイロでログイン  … 学校ID / ユーザーID / パスワード");
     println!("   ・Microsoft でログイン");
     println!();
+    println!(" ログインURL: {LOGIN_URL}");
     let timeout = std::env::var("LOILONOTE_LOGIN_TIMEOUT")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(600);
 
     println!(
-        " ログインを検知すると自動で保存します（最大{}分）。中止は Ctrl+C。",
-        timeout / 60
+        " ログインを検知すると自動で保存します（最大{}）。中止は Ctrl+C。",
+        timeout_label(timeout)
     );
     println!("─────────────────────────────────────────────");
 
+    println!(" ブラウザを開いています…");
+    let mut b = Browser::launch(&paths.profile(), false)?;
+
     let result = (|| -> Result<String> {
         b.navigate(LOGIN_URL)?;
+        println!(
+            " 認証完了を確認しています…（最大{}）",
+            timeout_label(timeout)
+        );
         let tk = b
             .wait_for_token(Duration::from_secs(timeout), verify_token)?
             .ok_or_else(|| anyhow!("ログインを検知できませんでした（タイムアウト）"))?;
@@ -169,19 +196,56 @@ pub fn login(paths: &Paths) -> Result<String> {
     Ok(tk)
 }
 
-/// 現在のログイン状態
+/// 現在のログイン状態（セッション / トークン / API）
 pub fn status(paths: &Paths) -> Result<bool> {
-    if !paths.profile().exists() {
-        println!("未ログイン（プロファイルなし）");
-        return Ok(false);
+    let cookies = load_cookies(paths);
+    let session = cookies
+        .iter()
+        .find(|c| c.get("name").and_then(|v| v.as_str()) == Some("connect.sid"));
+    match session {
+        Some(c) => {
+            let left = c
+                .get("expires")
+                .and_then(|v| v.as_f64())
+                .map(|e| {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs_f64())
+                        .unwrap_or(0.0);
+                    ((e - now) / 86_400.0).max(0.0).round() as i64
+                })
+                .unwrap_or(-1);
+            if left >= 0 {
+                println!("✓ セッションCookie: あり（connect.sid・残り約 {left} 日）");
+            } else {
+                println!("✓ セッションCookie: あり（connect.sid）");
+            }
+        }
+        None => println!("✗ セッションCookie: なし（`loilonote login` が必要）"),
     }
-    match token::load(paths) {
-        Some(tk) if verify_token(&tk) => {
-            println!("ログイン済み（token: {}…）", &tk[..tk.len().min(6)]);
+
+    // キャッシュ → ダメならセッションから静かに取り直す
+    let mut tk = token::load(paths).filter(|t| verify_token(t));
+    if tk.is_none() {
+        if let Some(t) = token_from_session(paths) {
+            token::save(paths, &t)?;
+            println!("✓ auth_token: セッションから取得して更新");
+            tk = Some(t);
+        } else {
+            println!("✗ auth_token: 取得できません（`loilonote login`）");
+        }
+    } else {
+        println!("✓ auth_token: キャッシュあり");
+    }
+
+    match &tk {
+        Some(t) => {
+            println!("✓ API接続: 成功（token: {}…）", &t[..t.len().min(6)]);
+            println!("→ ブラウザなしで操作できます");
             Ok(true)
         }
-        _ => {
-            println!("未ログイン（トークンなし・要 `loilonote login`）");
+        None => {
+            println!("✗ API接続: 未確認");
             Ok(false)
         }
     }
@@ -242,6 +306,14 @@ mod tests {
     #[test]
     fn rejects_missing_initial_state() {
         assert!(extract_auth_token("<html>login</html>").is_none());
+    }
+
+    #[test]
+    fn labels_timeouts() {
+        assert_eq!(timeout_label(1), "1秒");
+        assert_eq!(timeout_label(60), "1分");
+        assert_eq!(timeout_label(61), "2分");
+        assert_eq!(timeout_label(3600), "60分");
     }
 
     #[test]

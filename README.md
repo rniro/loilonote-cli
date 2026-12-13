@@ -137,6 +137,23 @@ loilonote append 87654321 12345678 "追加のメモ"
 
 `LOILONOTE_HOME` で丸ごと移動できます。
 
+### 認証の状態
+
+```sh
+loilonote status
+# ✓ セッションCookie: あり（connect.sid・残り約 30 日）
+# ✓ auth_token: キャッシュあり
+# ✓ API接続: 成功（token: iWl7Z6…）
+# → ブラウザなしで操作できます
+```
+
+- `connect.sid` … ログインセッションを維持する Cookie
+- `auth_token` … API アクセスに使うトークン（HTML の `initial-state` で配布）
+- `loilonote refresh` … Cookie があればブラウザを起動せず更新。切れている場合だけ再ログイン
+
+> 別端末のブラウザで認証して CLI に引き渡す機能は、ロイロ側の仕組みだけでは
+> 自動化できません。`loilonote login` はその端末で実行してください。
+
 ## 仕組み
 
 - ログイン: Chromium を `--remote-debugging-port=0` で起動し、
@@ -147,6 +164,14 @@ loilonote append 87654321 12345678 "追加のメモ"
   （ブラウザ不要）。セッションが切れている場合だけ Chromium にフォールバックする。
 - API: `https://n.loilo.tv`（`auth_token` をクエリに付与）
 - ノート: `.lnnote`（ZIP。`version` / `header` / `body` の 3 エントリ）
+
+### セキュリティ
+
+- `~/.loilonote/` は 700、`token.json` / `cookies.json` は 600
+- トークン・Cookie はログに出力しない（表示するのは先頭6文字だけ）
+- 通信は HTTPS のみ（`loilonote.app` / `n.loilo.tv`）
+- Cookie を外部サーバーへ転送しない
+- セッション失効時はブラウザ再ログインにフォールバック
 
 ## ライセンス
 

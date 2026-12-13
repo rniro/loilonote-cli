@@ -554,6 +554,7 @@ pub fn save_cookies(paths: &Paths, cookies: &[Value]) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&paths.home, std::fs::Permissions::from_mode(0o700));
         let _ = std::fs::set_permissions(
             paths.home.join("cookies.json"),
             std::fs::Permissions::from_mode(0o600),
