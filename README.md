@@ -88,8 +88,22 @@ loilonote submit 87654321 <courseId> 3 --send       # 実際に提出
 > `submit --send` は旧 JS 版と同じ手順ですが、Rust 版での実提出は未検証です。
 > まずドライランと小さいノートで確認してください。
 
-書き込みは必ず `~/.loilonote/backups/` に元の `.lnnote` を保存してから行い、
+`append` / `set` は `~/.loilonote/backups/` に元の `.lnnote` を保存してから
 `version` を +1 して送ります（楽観的ロック）。
+**`delete` / `rename` はバックアップを取りません**（Safe Mode で既定は無効）。
+
+## Safe Mode（既定）
+
+読み取りはそのまま使えます。**書き込み・削除・提出は既定で無効**です。
+明示的に許可したときだけ実行します。
+
+```sh
+loilonote new 12345678 "メモ"          # エラー（Safe Mode）
+loilonote --allow-write new 12345678 "メモ"
+LOILONOTE_ALLOW_WRITE=1 loilonote submit 87654321 12345678 3 --send
+```
+
+`submit` のドライラン（`--send` なし）は書き込みしないため、Safe Mode でも動きます。
 
 ## 必要なもの
 
@@ -189,6 +203,15 @@ loilonote status
 - 通信は HTTPS のみ（`loilonote.app` / `n.loilo.tv`）
 - Cookie を外部サーバーへ転送しない
 - セッション失効時はブラウザ再ログインにフォールバック
+
+## 注意
+
+- 非公式のCLIであり、LoiLo 社とは関係ありません。
+- 非公開APIを利用しているため、予告なく動作しなくなる可能性があります。
+- 学校・サービス提供者の利用規約を確認してください。
+- 他人の提出物や個人情報を無断で保存・公開しないでください。
+- 誤操作によるデータ消失に注意してください（削除・改名は復旧できません）。
+- 認証情報（`token.json` / `cookies.json`）を第三者に共有しないでください。
 
 ## ライセンス
 

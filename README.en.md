@@ -59,6 +59,19 @@ LOILONOTE_LANG=en loilonote courses
 
 Data (course names, note titles, card text) is shown as stored on the server.
 
+## Safe Mode (default)
+
+Read operations work as usual. **Writes, deletes and submissions are disabled by
+default** and require an explicit opt-in:
+
+```sh
+loilonote new 12345678 "memo"          # error (Safe Mode)
+loilonote --allow-write new 12345678 "memo"
+LOILONOTE_ALLOW_WRITE=1 loilonote submit 87654321 12345678 3 --send
+```
+
+`submit` without `--send` is a dry run and works in Safe Mode.
+
 ## Requirements
 
 - Rust 1.75+
@@ -148,6 +161,15 @@ Move everything with `LOILONOTE_HOME`.
 - HTTPS only (`loilonote.app` / `n.loilo.tv`)
 - Cookies are never sent to third-party servers
 - Falling back to a browser sign-in when the session expires
+
+## Caveats
+
+- Unofficial; not affiliated with LoiLo Inc.
+- Uses non-public APIs that may change without notice.
+- Check your school's and the provider's terms of use.
+- Do not save or publish other people's submissions or personal data.
+- Deletes and renames are irreversible.
+- Never share `token.json` / `cookies.json`.
 
 ## License
 

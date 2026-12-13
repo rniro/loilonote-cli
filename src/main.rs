@@ -29,6 +29,7 @@ mod config;
 mod i18n;
 mod note;
 mod png;
+mod safety;
 mod timeutil;
 mod token;
 
@@ -58,6 +59,7 @@ fn main() {
 fn run() -> Result<()> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     i18n::init(&mut args);
+    safety::init(&mut args);
     let as_json = args.iter().any(|a| a == "--json");
     args.retain(|a| a != "--json");
 
@@ -1064,6 +1066,9 @@ fn run() -> Result<()> {
                 "loilonote submit <noteId> <courseId> <number> [--cards 0,1] [--send]",
             )?;
             let (_, keep, send) = parse_fragment_flags(&rest[3..], String::new())?;
+            if send {
+                safety::check_write("提出", "submit")?;
+            }
             let api = Api::new(token::get(&paths, false)?)?;
             let note = api.download_note(&rest[0])?;
             let issues = note::check_note(&note.body);
@@ -1743,59 +1748,63 @@ fn print_help() {
         "loilonote — ロイロノート 非公式 CLI
 
 読み取り:
-  loilonote courses [--json]                 Courses
-  loilonote notes <courseId> [--days N] [--limit N] [--json]  Notes
-  loilonote read <noteId> [--json]           Card text
-  loilonote search <keyword>                 Search note names
-  loilonote whoami [--json]                  Your account
+  loilonote courses [--json]                 授業一覧
+  loilonote notes <courseId> [--days N] [--limit N] [--json]  ノート一覧
+  loilonote read <noteId> [--json]           カード本文
+  loilonote search <keyword>                 ノート名を検索
+  loilonote whoami [--json]                  自分の情報
 
 提出物・資料・タイムライン:
-  loilonote unsubmitted [--json]             All unsubmitted assignments
-  loilonote recent [days] [--limit N]        Recent notes across courses (default 7 days)
-  loilonote assignments <courseId> [--json]  Assignments
-  loilonote materials <courseId> [--json]    Materials (recursive)
-  loilonote timeline <courseId> [count]      Timeline
-  loilonote doc <documentId> [--json]        Read a document (.lnfragment)
+  loilonote unsubmitted [--json]             全授業の未提出
+  loilonote recent [days] [--limit N]        全授業の直近ノート（既定7日）
+  loilonote assignments <courseId> [--json]  提出物の一覧
+  loilonote materials <courseId> [--json]    資料箱（再帰）
+  loilonote timeline <courseId> [count]      タイムライン
+  loilonote doc <documentId> [--json]        資料を読む（.lnfragment）
 
 提出用:
-  loilonote fragment <noteId|file> [--out f] [--cards 0,1]  Build .lnfragment
-  loilonote check <noteId|file>                            Validate for submission
-  loilonote submit <noteId> <courseId> <n> [--cards ..]    Submit (dry-run unless --send)
+  loilonote fragment <noteId|file> [--out f] [--cards 0,1]  .lnfragment を作る
+  loilonote check <noteId|file>                           提出できる構造か確認
+  loilonote submit <noteId> <courseId> <n> [--cards ..]   提出（既定はドライラン、--send で送信）
 
 ノートの構造を調べる:
-  loilonote body <noteId>                    Print note body JSON
-  loilonote inspect <noteId>                 Structure summary (types/gadgets/tree)
-  loilonote dump <noteId> [--out file]       Save .lnnote
-  loilonote open <file> [--inspect]          Open a local .lnnote / .lnfragment
-  loilonote find <noteId> <keyword>          Search card text
-  loilonote assets <noteId> [--json]         Files inside cards
-  loilonote asset <noteId> <index> [--out f] Save one file (0-based index)
-  loilonote asset <noteId> --all [--out-dir d]  Save all files
-  loilonote outline <noteId> [--text]        Card list (index/type/summary)
-  loilonote stats <noteId> [--json]          Counts, authors, characters, files
-  loilonote export <noteId> [--out f.md]     Export to Markdown
-  loilonote feed [count] [--days N] [--json] Merged timeline across courses
+  loilonote body <noteId>                    ノートの body を JSON で表示
+  loilonote inspect <noteId>                 構造の要約（型・gadget・tree）
+  loilonote dump <noteId> [--out file]       .lnnote を保存
+  loilonote open <file> [--inspect]          ローカルの .lnnote / .lnfragment を表示
+  loilonote find <noteId> <keyword>          カード本文を検索
+  loilonote assets <noteId> [--json]         カード内のファイル一覧
+  loilonote asset <noteId> <index> [--out f] ファイルを保存（index は 0 始まり）
+  loilonote asset <noteId> --all [--out-dir d] 全ファイルを保存
+  loilonote outline <noteId> [--text]        カード一覧（index / 種類 / 内容）
+  loilonote stats <noteId> [--json]          枚数・作者・文字数・ファイル数
+  loilonote export <noteId> [--out f.md]     Markdown に書き出す
+  loilonote feed [count] [--days N] [--json] 全授業のタイムラインをまとめる
+
+安全設定:
+  --allow-write                              書き込み・削除・提出を許可（既定は Safe Mode）
 
 書き込み:
-  loilonote new <courseId> <name> [text...]           Create a note
-  loilonote append <noteId> <courseId> <text...>      Append a card
-  loilonote set <noteId> <courseId> <index> <text...> Rewrite a card
-  loilonote rename <noteId> <newName...>              Rename a note
-  loilonote delete <noteId>                           Delete (dangerous)
+  loilonote new <courseId> <name> [text...]           新規ノート
+  loilonote append <noteId> <courseId> <text...>      カードを追加
+  loilonote set <noteId> <courseId> <index> <text...> カードを書き換え
+  loilonote rename <noteId> <newName...>              名前変更
+  loilonote delete <noteId>                           削除（危険）
 
 認証:
-  loilonote login      Sign in with a browser
-  loilonote status     Session / token / API checks
-  loilonote refresh    Refresh token (no browser if cookie is valid)
-  loilonote logout     Remove login data
+  loilonote login      ブラウザでログイン
+  loilonote status     セッション / token / API を確認
+  loilonote refresh    トークン更新（Cookie があればブラウザ不要）
+  loilonote logout     ログイン情報を削除
 
 環境変数:
-  LOILONOTE_HOME      Data directory (default ~/.loilonote)
-  LOILONOTE_BROWSER   Chromium executable
-  LOILONOTE_PROFILE   Browser profile
-  LOILONOTE_LANG      ja / en (or use --lang en)
+  LOILONOTE_HOME           保存先（既定 ~/.loilonote）
+  LOILONOTE_BROWSER        Chromium の実行ファイル
+  LOILONOTE_PROFILE        ブラウザプロファイル
+  LOILONOTE_LANG           ja / en（--lang en でも可）
+  LOILONOTE_ALLOW_WRITE=1  書き込みを許可（--allow-write でも可）
 
-書き込み時は ~/.loilonote/backups/ に元データを保存します。"
+書き込み時は ~/.loilonote/backups/ に元データを保存します（削除・改名を除く）。"
     );
 }
 
@@ -1837,6 +1846,9 @@ Inspect notes:
   loilonote export <noteId> [--out f.md]     Export to Markdown
   loilonote feed [count] [--days N] [--json] Merged timeline across courses
 
+Safety:
+  --allow-write  Allow write/delete/submit (Safe Mode is the default)
+
 Write:
   loilonote new <courseId> <name> [text...]           Create a note
   loilonote append <noteId> <courseId> <text...>      Append a card
@@ -1855,8 +1867,9 @@ Environment:
   LOILONOTE_BROWSER   Chromium executable
   LOILONOTE_PROFILE   Browser profile
   LOILONOTE_LANG      ja / en (or use --lang en)
+  LOILONOTE_ALLOW_WRITE=1  Enable writes (or use --allow-write)
 
-Writes back up the original .lnnote under ~/.loilonote/backups/."
+Writes back up the original .lnnote under ~/.loilonote/backups/ (except delete/rename)."
     );
 }
 

@@ -12,6 +12,7 @@ use crate::note::{
     build_note, make_card, make_device_id, make_empty_body, make_header, parse_note,
     rebuild_tree_states, Note,
 };
+use crate::safety;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Me {
@@ -176,6 +177,7 @@ impl Api {
         texts: &[String],
         me: Option<&Me>,
     ) -> Result<Value> {
+        safety::check_write("ノート作成", "create note")?;
         let author = me.and_then(|m| m.id_str().zip(m.name.clone()));
         let author_ref = author.as_ref().map(|(id, n)| (id.as_str(), n.as_str()));
 
@@ -214,6 +216,7 @@ impl Api {
     where
         F: FnOnce(&mut Value) -> Result<()>,
     {
+        safety::check_write("ノート更新", "update note")?;
         let raw = self.download_note_raw(note_id)?;
         let backup = backup_note(paths, note_id, &raw)?;
         let note = parse_note(&raw)?;
@@ -239,6 +242,7 @@ impl Api {
     }
 
     pub fn rename(&self, note_id: &str, name: &str) -> Result<Value> {
+        safety::check_write("名前変更", "rename")?;
         let form = reqwest::blocking::multipart::Form::new()
             .text("id", note_id.to_string())
             .text("name", name.to_string());
@@ -260,6 +264,7 @@ impl Api {
     }
 
     pub fn delete(&self, note_id: &str) -> Result<()> {
+        safety::check_write("ノート削除", "delete")?;
         let res = self
             .http
             .delete(self.url(&format!("/api/notes/{note_id}")))
@@ -432,6 +437,7 @@ impl Api {
 
     /// サムネイルなどのファイルをアップロードし、`{ id, ... }` を返す
     pub fn upload_generic_file(&self, bytes: Vec<u8>, extension: &str) -> Result<Value> {
+        safety::check_write("ファイル送信", "upload")?;
         let res = self
             .http
             .post(format!(
@@ -461,6 +467,7 @@ impl Api {
         fragment: Vec<u8>,
         thumbnails: &Value,
     ) -> Result<Value> {
+        safety::check_write("提出", "submit")?;
         let part = reqwest::blocking::multipart::Part::bytes(fragment)
             .file_name("document.lnfragment")
             .mime_str("application/octet-stream")?;
