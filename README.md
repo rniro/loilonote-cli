@@ -27,6 +27,11 @@
 | `loilonote find <noteId> <keyword>` | カード本文を検索 |
 | `loilonote assets <noteId>` | カード内のファイル（PDF・画像）一覧 |
 | `loilonote asset <noteId> <index>` | カードのファイルを保存（index は 0 始まり） |
+| `loilonote asset <noteId> --all` | ノート内の全ファイルを保存 |
+| `loilonote outline <noteId>` | カード一覧（index / 種類 / 内容） |
+| `loilonote stats <noteId>` | 枚数・作者・文字数・ファイル数の集計 |
+| `loilonote export <noteId>` | Markdown に書き出す |
+| `loilonote feed [count]` | 全授業のタイムラインを新しい順にまとめる |
 | `loilonote fragment <noteId>` | 提出用 `.lnfragment` を作る |
 | `loilonote check <noteId\|file>` | 提出できる構造か確認 |
 | `loilonote submit <noteId> <courseId> <n>` | 提出（既定はドライラン、`--send` で送信） |
@@ -50,6 +55,11 @@ loilonote doc 275081815            # 資料（.lnfragment）のカード
 loilonote find 87654321 キーワード  # カード本文を検索
 loilonote assets 87654321          # PDF などの一覧（index / 拡張子 / 説明 / remote_id）
 loilonote asset 87654321 1         # 2 番目のカードの PDF を保存
+loilonote asset 87654321 --all     # ノート内の全 PDF・画像を保存
+loilonote outline 87654321         # カードの一覧（本文なし）
+loilonote stats 87654321           # 種類・作者・文字数の集計
+loilonote export 87654321          # 87654321.md に書き出す
+loilonote feed 50                  # 全授業のタイムラインをまとめる
 ```
 
 ### 提出する

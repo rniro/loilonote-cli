@@ -39,6 +39,11 @@ use config::Paths;
 use note::cards_of;
 
 fn main() {
+    // `loilonote ... | head` で Broken pipe パニックにしない
+    #[cfg(unix)]
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
     if let Err(e) = run() {
         eprintln!("エラー: {e}");
         std::process::exit(1);
@@ -234,7 +239,69 @@ fn run() -> Result<()> {
         }
 
         "asset" => {
-            need(rest, 2, "loilonote asset <noteId> <index> [--out file]")?;
+            need(
+                rest,
+                1,
+                "loilonote asset <noteId> <index|--all> [--out f] [--out-dir d]",
+            )?;
+            let api = Api::new(token::get(&paths, false)?)?;
+            let note = api.download_note(&rest[0])?;
+            let body = unwrap_body(note.body);
+            let cards = cards_of(&body);
+
+            if rest.get(1).map(|s| s == "--all").unwrap_or(false) {
+                let mut dir = format!("{}_assets", rest[0]);
+                let mut i = 2;
+                while i < rest.len() {
+                    if rest[i] == "--out-dir" && i + 1 < rest.len() {
+                        dir = rest[i + 1].clone();
+                        i += 2;
+                    } else if let Some(v) = rest[i].strip_prefix("--out-dir=") {
+                        dir = v.to_string();
+                        i += 1;
+                    } else {
+                        return Err(anyhow!("不明な引数: {}", rest[i]));
+                    }
+                }
+                std::fs::create_dir_all(&dir)?;
+
+                let mut seen: std::collections::BTreeMap<String, (Option<String>, Option<String>)> =
+                    Default::default();
+                for c in &cards {
+                    if let Some(a) = &c.asset {
+                        seen.entry(a.remote_id.clone())
+                            .or_insert_with(|| (a.extension.clone(), a.description.clone()));
+                    }
+                }
+                if seen.is_empty() {
+                    println!("ファイルを持つカードはありません");
+                    return Ok(());
+                }
+                println!("{} 件を {dir} に保存します", seen.len());
+                for (n, (remote_id, (ext, desc))) in seen.iter().enumerate() {
+                    let ext = normalize_ext(ext.as_deref());
+                    let base = safe_name(
+                        desc.as_deref().unwrap_or(""),
+                        &remote_id[..8.min(remote_id.len())],
+                    );
+                    let mut path = format!("{dir}/{base}{ext}");
+                    let mut k = 2;
+                    while std::path::Path::new(&path).exists() {
+                        path = format!("{dir}/{base}-{k}{ext}");
+                        k += 1;
+                    }
+                    let bytes = api.download_asset(remote_id)?;
+                    std::fs::write(&path, &bytes)?;
+                    println!(
+                        "  {}/{} {path}（{} バイト）",
+                        n + 1,
+                        seen.len(),
+                        bytes.len()
+                    );
+                }
+                return Ok(());
+            }
+
             let index: usize = rest[1]
                 .parse()
                 .map_err(|_| anyhow!("index は 0 以上の整数: {}", rest[1]))?;
@@ -252,10 +319,6 @@ fn run() -> Result<()> {
                 }
             }
 
-            let api = Api::new(token::get(&paths, false)?)?;
-            let note = api.download_note(&rest[0])?;
-            let body = unwrap_body(note.body);
-            let cards = cards_of(&body);
             let card = cards
                 .get(index)
                 .ok_or_else(|| anyhow!("カード {index} がありません（全 {} 枚）", cards.len()))?;
@@ -264,12 +327,7 @@ fn run() -> Result<()> {
                 .as_ref()
                 .ok_or_else(|| anyhow!("カード {index} はファイルを持っていません"))?;
 
-            let ext = asset.extension.clone().unwrap_or_default();
-            let ext = if !ext.is_empty() && !ext.starts_with('.') {
-                format!(".{ext}")
-            } else {
-                ext
-            };
+            let ext = normalize_ext(asset.extension.as_deref());
             let path = out.unwrap_or_else(|| format!("{}{ext}", asset.remote_id));
             let bytes = api.download_asset(&asset.remote_id)?;
             std::fs::write(&path, &bytes)?;
@@ -282,6 +340,253 @@ fn run() -> Result<()> {
                     .map(|d| format!(" — {d}"))
                     .unwrap_or_default()
             );
+        }
+
+        // ---------------- 読み取り専用の分析・出力 ----------------
+        "outline" => {
+            need(rest, 1, "loilonote outline <noteId> [--text]")?;
+            let with_text = rest.iter().any(|a| a == "--text");
+            let api = Api::new(token::get(&paths, false)?)?;
+            let note = api.download_note(&rest[0])?;
+            let cards = cards_of(&unwrap_body(note.body));
+            println!("index\ttype\tauthor\t内容");
+            for c in &cards {
+                let mut d = c.detail.clone().unwrap_or_default();
+                if d.is_empty() {
+                    d = c.texts.first().map(|t| truncate(t, 50)).unwrap_or_default();
+                } else if with_text && !c.texts.is_empty() {
+                    d = format!("{d} / {}", truncate(&c.texts[0], 40));
+                }
+                println!(
+                    "{}\t{}\t{}\t{}",
+                    c.index,
+                    c.kind,
+                    c.author.as_deref().unwrap_or(""),
+                    d
+                );
+            }
+        }
+
+        "stats" => {
+            need(rest, 1, "loilonote stats <noteId> [--json]")?;
+            let api = Api::new(token::get(&paths, false)?)?;
+            let note = api.download_note(&rest[0])?;
+            let body = unwrap_body(note.body);
+            let cards = cards_of(&body);
+            let mut kinds: std::collections::BTreeMap<&str, usize> = Default::default();
+            let mut authors: std::collections::BTreeMap<&str, usize> = Default::default();
+            let mut exts: std::collections::BTreeMap<String, usize> = Default::default();
+            let mut assets: std::collections::BTreeMap<String, String> = Default::default();
+            let mut text_cards = 0;
+            let mut chars = 0;
+            for c in &cards {
+                *kinds.entry(c.kind.as_str()).or_default() += 1;
+                if let Some(a) = &c.author {
+                    *authors.entry(a.as_str()).or_default() += 1;
+                }
+                if !c.texts.is_empty() {
+                    text_cards += 1;
+                }
+                chars += c.texts.iter().map(|t| t.chars().count()).sum::<usize>();
+                if let Some(a) = &c.asset {
+                    assets.insert(a.remote_id.clone(), a.extension.clone().unwrap_or_default());
+                    *exts
+                        .entry(normalize_ext(a.extension.as_deref()))
+                        .or_default() += 1;
+                }
+            }
+            let features = body
+                .get("features")
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default();
+
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({
+                        "noteId": rest[0],
+                        "version": note.version,
+                        "cards": cards.len(),
+                        "types": kinds,
+                        "authors": authors,
+                        "textCards": text_cards,
+                        "characters": chars,
+                        "assets": assets.len(),
+                        "assetExtensions": exts,
+                        "features": features,
+                    }))?
+                );
+                return Ok(());
+            }
+            println!("ノート {}（version {}）", rest[0], note.version);
+            println!("カード: {} 枚", cards.len());
+            println!(
+                "種類  : {}",
+                kinds
+                    .iter()
+                    .map(|(k, v)| format!("{k}={v}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            println!(
+                "作者  : {}",
+                authors
+                    .iter()
+                    .map(|(k, v)| format!("{k}={v}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            println!("テキスト: {text_cards} 枚 / {chars} 文字");
+            println!(
+                "ファイル: {} 件（{}）",
+                assets.len(),
+                exts.iter()
+                    .map(|(k, v)| format!("{k}={v}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            if !features.is_empty() {
+                println!("features: {features}");
+            }
+        }
+
+        "export" => {
+            need(rest, 1, "loilonote export <noteId> [--out file.md]")?;
+            let mut out = format!("{}.md", rest[0]);
+            let mut i = 1;
+            while i < rest.len() {
+                if rest[i] == "--out" && i + 1 < rest.len() {
+                    out = rest[i + 1].clone();
+                    i += 2;
+                } else if let Some(v) = rest[i].strip_prefix("--out=") {
+                    out = v.to_string();
+                    i += 1;
+                } else {
+                    return Err(anyhow!("不明な引数: {}", rest[i]));
+                }
+            }
+            let api = Api::new(token::get(&paths, false)?)?;
+            let note = api.download_note(&rest[0])?;
+            let cards = cards_of(&unwrap_body(note.body));
+
+            let mut md = String::new();
+            md.push_str(&format!("# ノート {}\n\n", rest[0]));
+            for c in &cards {
+                if !md.ends_with("\n\n") {
+                    md.push('\n');
+                }
+                md.push_str(&format!("## カード {} [{}]\n\n", c.index + 1, c.kind));
+                if let Some(a) = &c.author {
+                    md.push_str(&format!("- 作者: {a}\n"));
+                }
+                if let Some(d) = &c.detail {
+                    md.push_str(&format!("- {d}\n"));
+                }
+                if let Some(a) = &c.asset {
+                    md.push_str(&format!(
+                        "- ファイル: {}（{}、{}）\n",
+                        a.description.as_deref().unwrap_or("(説明なし)"),
+                        normalize_ext(a.extension.as_deref()),
+                        a.remote_id
+                    ));
+                }
+                if !c.texts.is_empty() {
+                    md.push('\n');
+                    for t in &c.texts {
+                        md.push_str(t.trim_end());
+                        md.push_str("\n\n");
+                    }
+                }
+            }
+            std::fs::write(&out, md.as_bytes())?;
+            println!(
+                "書き出しました: {out}（{} カード / {} バイト）",
+                cards.len(),
+                md.len()
+            );
+        }
+
+        "feed" => {
+            let count: u32 = rest.first().and_then(|v| v.parse().ok()).unwrap_or(50);
+            let api = Api::new(token::get(&paths, false)?)?;
+            let mut rows: Vec<(String, String, serde_json::Value)> = Vec::new();
+            for c in api.list_courses()? {
+                let Ok(list) = api.timeline(&c.id, count) else {
+                    continue;
+                };
+                for e in list {
+                    let ts = e
+                        .get("timestamp")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    rows.push((ts, c.name.clone(), e));
+                }
+            }
+            rows.sort_by(|a, b| b.0.cmp(&a.0));
+
+            if as_json {
+                let arr: Vec<_> = rows
+                    .iter()
+                    .map(|(ts, course, e)| {
+                        json!({
+                            "timestamp": ts,
+                            "course": course,
+                            "type": e.get("type"),
+                            "entry": e,
+                        })
+                    })
+                    .collect();
+                println!("{}", serde_json::to_string_pretty(&arr)?);
+                return Ok(());
+            }
+            for (ts, course, e) in &rows {
+                let kind = e.get("type").and_then(|v| v.as_str()).unwrap_or("?");
+                let p = e.get(kind).unwrap_or(&serde_json::Value::Null);
+                let author = p
+                    .get("author")
+                    .and_then(|a| a.get("display_name"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let message = p
+                    .get("message")
+                    .or_else(|| p.get("submission_message"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let number = p
+                    .get("submission_number")
+                    .map(value_text)
+                    .unwrap_or_default();
+                let doc = p
+                    .get("document")
+                    .and_then(|d| d.get("id"))
+                    .map(value_text)
+                    .unwrap_or_default();
+                println!(
+                    "{}\t{}\t{}\t{}{}\t{}\t{}",
+                    ts,
+                    course,
+                    kind,
+                    author,
+                    if number.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" #{number}")
+                    },
+                    if doc.is_empty() {
+                        String::new()
+                    } else {
+                        format!("doc:{doc}")
+                    },
+                    truncate(message, 50)
+                );
+            }
         }
 
         "open" => {
@@ -974,6 +1279,30 @@ fn value_text(v: &serde_json::Value) -> String {
     }
 }
 
+fn normalize_ext(ext: Option<&str>) -> String {
+    match ext {
+        Some(e) if !e.is_empty() && !e.starts_with('.') => format!(".{e}"),
+        Some(e) => e.to_string(),
+        None => String::new(),
+    }
+}
+
+fn safe_name(name: &str, fallback: &str) -> String {
+    let mut out: String = name
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            _ => c,
+        })
+        .collect();
+    out = out.trim().trim_matches('.').to_string();
+    if out.is_empty() {
+        fallback.to_string()
+    } else {
+        out.chars().take(80).collect()
+    }
+}
+
 fn unwrap_body(body: serde_json::Value) -> serde_json::Value {
     match body.get("entire_body").cloned() {
         Some(inner) => inner,
@@ -1093,6 +1422,11 @@ fn print_help() {
   loilonote find <noteId> <keyword>          カード本文を検索
   loilonote assets <noteId> [--json]         カード内のファイル一覧
   loilonote asset <noteId> <index> [--out f] ファイルを保存（index は 0 始まり）
+  loilonote asset <noteId> --all [--out-dir d] 全ファイルを保存
+  loilonote outline <noteId> [--text]        カード一覧（index / 種類 / 内容）
+  loilonote stats <noteId> [--json]          枚数・作者・文字数・ファイル数
+  loilonote export <noteId> [--out f.md]     Markdown に書き出す
+  loilonote feed [count] [--json]            全授業のタイムラインをまとめる
 
 書き込み:
   loilonote new <courseId> <name> [text...]           新規ノート
@@ -1114,4 +1448,23 @@ fn print_help() {
 
 書き込み時は ~/.loilonote/backups/ に元データを保存します。"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_extensions() {
+        assert_eq!(normalize_ext(Some(".pdf")), ".pdf");
+        assert_eq!(normalize_ext(Some("png")), ".png");
+        assert_eq!(normalize_ext(None), "");
+    }
+
+    #[test]
+    fn sanitizes_asset_names() {
+        assert_eq!(safe_name("故郷/本文:1", "x"), "故郷_本文_1");
+        assert_eq!(safe_name("  .  ", "fallback"), "fallback");
+        assert_eq!(safe_name("a*b?c", "x"), "a_b_c");
+    }
 }
