@@ -1,0 +1,360 @@
+//! ロイロノート API クライアント（読み書き）
+
+use std::time::Duration;
+
+use anyhow::{anyhow, Context, Result};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::config::{Paths, API};
+use crate::note::{
+    build_note, make_card, make_device_id, make_empty_body, make_header, parse_note, rebuild_tree_states,
+    Note,
+};
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Me {
+    pub id: Option<Value>,
+    pub name: Option<String>,
+    pub username: Option<String>,
+}
+
+impl Me {
+    pub fn id_str(&self) -> Option<String> {
+        self.id.as_ref().and_then(|v| match v {
+            Value::String(s) => Some(s.clone()),
+            Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Course {
+    pub id: String,
+    pub name: String,
+    pub group: Option<String>,
+}
+
+pub struct Api {
+    http: reqwest::blocking::Client,
+    token: String,
+}
+
+impl Api {
+    pub fn new(token: impl Into<String>) -> Result<Self> {
+        let http = reqwest::blocking::Client::builder()
+            .user_agent(concat!("loilonote-rs/", env!("CARGO_PKG_VERSION")))
+            .timeout(Duration::from_secs(120))
+            .build()?;
+        Ok(Self { http, token: token.into() })
+    }
+
+    fn url(&self, path: &str) -> String {
+        let sep = if path.contains('?') { '&' } else { '?' };
+        format!("{API}{path}{sep}auth_token={}", self.token)
+    }
+
+    fn get(&self, path: &str) -> Result<reqwest::blocking::Response> {
+        let res = self.http.get(self.url(path)).send()?;
+        let status = res.status();
+        if !status.is_success() {
+            let body: String = res.text().unwrap_or_default().chars().take(160).collect();
+            return Err(anyhow!(
+                "HTTP {} {}{}",
+                status.as_u16(),
+                path.split('?').next().unwrap_or(path),
+                if body.trim().is_empty() { String::new() } else { format!(" — {}", body.trim()) }
+            ));
+        }
+        Ok(res)
+    }
+
+    pub fn get_json(&self, path: &str) -> Result<Value> {
+        Ok(self.get(path)?.json().context("JSON の解析に失敗しました")?)
+    }
+
+    pub fn get_bytes(&self, path: &str) -> Result<Vec<u8>> {
+        Ok(self.get(path)?.bytes()?.to_vec())
+    }
+
+    pub fn list_courses(&self) -> Result<Vec<Course>> {
+        let d = self.get_json("/api/courses/v3")?;
+        let groups = d.get("courses").or_else(|| d.get("data")).unwrap_or(&d);
+        let groups = match groups.as_array() {
+            Some(g) => g,
+            None => return Ok(Vec::new()),
+        };
+        let mut out = Vec::new();
+        for g in groups {
+            let group_name = g.get("user_group_name").and_then(|n| n.as_str());
+            let list: Vec<&Value> = match g.get("courses").and_then(|c| c.as_array()) {
+                Some(list) => list.iter().collect(),
+                None => vec![g],
+            };
+            for c in list {
+                if let Some(id) = c.get("course_id") {
+                    out.push(Course {
+                        id: id.as_str().map(str::to_string).unwrap_or_else(|| id.to_string()),
+                        name: c.get("name").and_then(|n| n.as_str()).unwrap_or("(無名)").to_string(),
+                        group: group_name.map(str::to_string),
+                    });
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn list_notes(&self, course_id: &str) -> Result<Vec<Value>> {
+        let d = self.get_json(&format!(
+            "/api/notes/v2?course_id={course_id}&order_by=update_time_desc"
+        ))?;
+        Ok(d.get("notes").and_then(|n| n.as_array()).cloned().unwrap_or_default())
+    }
+
+    pub fn download_note_raw(&self, note_id: &str) -> Result<Vec<u8>> {
+        self.get_bytes(&format!("/api/notes/{note_id}"))
+    }
+
+    pub fn download_note(&self, note_id: &str) -> Result<Note> {
+        parse_note(&self.download_note_raw(note_id)?)
+    }
+
+    fn upload(&self, fields: &[(&str, String)], zip: Vec<u8>) -> Result<Value> {
+        let part = reqwest::blocking::multipart::Part::bytes(zip)
+            .file_name("note.lnnote")
+            .mime_str("application/zip")?;
+        let mut form = reqwest::blocking::multipart::Form::new();
+        for (k, v) in fields {
+            form = form.text((*k).to_string(), v.clone());
+        }
+        form = form.part("data", part);
+
+        let res = self.http.post(self.url("/api/notes/upload")).multipart(form).send()?;
+        let status = res.status();
+        let text = res.text().unwrap_or_default();
+        if !status.is_success() {
+            return Err(anyhow!("HTTP {} /api/notes/upload — {}", status.as_u16(), text.chars().take(200).collect::<String>()));
+        }
+        Ok(serde_json::from_str(&text).unwrap_or(Value::String(text)))
+    }
+
+    /// 新規ノート（cards: テキストの配列）
+    pub fn create_note(
+        &self,
+        course_id: &str,
+        name: &str,
+        texts: &[String],
+        me: Option<&Me>,
+    ) -> Result<Value> {
+        let author = me.and_then(|m| m.id_str().zip(m.name.clone()));
+        let author_ref = author.as_ref().map(|(id, n)| (id.as_str(), n.as_str()));
+
+        let mut body = make_empty_body();
+        let frames: Vec<Value> = if texts.is_empty() {
+            vec![make_card("", "title", author_ref, 0)]
+        } else {
+            texts
+                .iter()
+                .enumerate()
+                .map(|(i, t)| make_card(t, "title", author_ref, i))
+                .collect()
+        };
+        body["data"]["frames"] = Value::Array(frames);
+        rebuild_tree_states(&mut body);
+
+        let header = make_header(author_ref.map(|(id, _)| id), Some(&make_device_id()));
+        let zip = build_note("3", &header, &body)?;
+
+        let mut fields: Vec<(&str, String)> = vec![("name", name.to_string()), ("version", "3".to_string())];
+        if !course_id.is_empty() && course_id != "self-study" {
+            fields.push(("course_id", course_id.to_string()));
+        }
+        self.upload(&fields, zip)
+    }
+
+    /// 既存ノートを書き換える（必ずバックアップを取る・version +1）
+    pub fn update_note<F>(&self, note_id: &str, course_id: &str, paths: &Paths, mutate: F) -> Result<String>
+    where
+        F: FnOnce(&mut Value) -> Result<()>,
+    {
+        let raw = self.download_note_raw(note_id)?;
+        let backup = backup_note(paths, note_id, &raw)?;
+        let note = parse_note(&raw)?;
+        let mut body = note.body;
+
+        mutate(&mut body)?;
+        rebuild_tree_states(&mut body);
+
+        let v: i64 = note.version.parse().unwrap_or(3);
+        let next = (v + 1).to_string();
+        let header = note.header.unwrap_or_else(|| make_header(None, Some(&make_device_id())));
+        let zip = build_note(&next, &header, &body)?;
+
+        let mut fields: Vec<(&str, String)> = vec![
+            ("id", note_id.to_string()),
+            ("version", next.clone()),
+        ];
+        if !course_id.is_empty() && course_id != "self-study" {
+            fields.push(("course_id", course_id.to_string()));
+        }
+        self.upload(&fields, zip)?;
+        Ok(backup)
+    }
+
+    pub fn rename(&self, note_id: &str, name: &str) -> Result<Value> {
+        let form = reqwest::blocking::multipart::Form::new()
+            .text("id", note_id.to_string())
+            .text("name", name.to_string());
+        let res = self
+            .http
+            .post(self.url(&format!("/api/notes/{note_id}/rename")))
+            .multipart(form)
+            .send()?;
+        let status = res.status();
+        let text = res.text().unwrap_or_default();
+        if !status.is_success() {
+            return Err(anyhow!("HTTP {} {} ", status.as_u16(), text.chars().take(160).collect::<String>()));
+        }
+        Ok(serde_json::from_str(&text).unwrap_or(Value::String(text)))
+    }
+
+    pub fn delete(&self, note_id: &str) -> Result<()> {
+        let res = self.http.delete(self.url(&format!("/api/notes/{note_id}"))).send()?;
+        let status = res.status();
+        if !status.is_success() {
+            let body: String = res.text().unwrap_or_default().chars().take(160).collect();
+            return Err(anyhow!("HTTP {} 削除失敗 {}", status.as_u16(), body.trim()));
+        }
+        Ok(())
+    }
+
+    /// Cookie と auth_token でユーザー情報を取る（`app_id` は push 用）
+    pub fn whoami(&self, cookie_header: &str) -> Result<Option<Me>> {
+        let res = self
+            .http
+            .post(format!("{API}/api/apps/authenticate"))
+            .header("Content-Type", "application/x-www-form-urlencoded;charset=UTF-8")
+            .header("Origin", "https://loilonote.app")
+            .header("Referer", "https://loilonote.app/")
+            .header("Cookie", cookie_header)
+            .body(format!("app_id=loilonote-push&auth_token={}", self.token))
+            .send()?;
+        if !res.status().is_success() {
+            return Ok(None);
+        }
+        let d: Value = res.json().unwrap_or(Value::Null);
+        if d.is_null() {
+            return Ok(None);
+        }
+        Ok(Some(Me {
+            id: d.get("user_id").cloned(),
+            name: d.get("display_name").and_then(|v| v.as_str()).map(str::to_string),
+            username: d.get("username").and_then(|v| v.as_str()).map(str::to_string),
+        }))
+    }
+}
+
+fn backup_note(paths: &Paths, note_id: &str, bytes: &[u8]) -> Result<String> {
+    std::fs::create_dir_all(paths.backups())?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let file = paths.backups().join(format!("{note_id}-{stamp}.lnnote"));
+    std::fs::write(&file, bytes)?;
+    Ok(file.display().to_string())
+}
+
+/// トークンが API で通るか
+pub fn verify_token(token: &str) -> bool {
+    let Ok(client) = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+    else {
+        return false;
+    };
+    match client
+        .get(format!("{API}/api/courses/v3?auth_token={token}"))
+        .send()
+    {
+        Ok(r) => r.status().is_success(),
+        Err(_) => false,
+    }
+}
+
+/// Cookie の配列を `name=value; ...` に
+pub fn cookie_header(cookies: &[Value]) -> String {
+    cookies
+        .iter()
+        .filter(|c| {
+            c.get("domain")
+                .and_then(|d| d.as_str())
+                .map(|d| d.contains("loilo"))
+                .unwrap_or(false)
+        })
+        .filter_map(|c| {
+            let name = c.get("name").and_then(|v| v.as_str())?;
+            let value = c.get("value").and_then(|v| v.as_str())?;
+            Some(format!("{name}={value}"))
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+pub fn save_cookies(paths: &Paths, cookies: &[Value]) -> Result<()> {
+    let keep: Vec<&Value> = cookies
+        .iter()
+        .filter(|c| {
+            c.get("domain")
+                .and_then(|d| d.as_str())
+                .map(|d| d.contains("loilo"))
+                .unwrap_or(false)
+        })
+        .collect();
+    std::fs::write(
+        paths.home.join("cookies.json"),
+        serde_json::to_string_pretty(&keep)?,
+    )?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(
+            paths.home.join("cookies.json"),
+            std::fs::Permissions::from_mode(0o600),
+        );
+    }
+    Ok(())
+}
+
+pub fn load_cookies(paths: &Paths) -> Vec<Value> {
+    std::fs::read_to_string(paths.home.join("cookies.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<Vec<Value>>(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn json_note_summary(n: &Value) -> String {
+    format!(
+        "{}\t{}\t{}",
+        n.get("id").and_then(|v| v.as_str()).unwrap_or("-"),
+        n.get("updated_at").and_then(|v| v.as_str()).unwrap_or("-"),
+        n.get("name").and_then(|v| v.as_str()).unwrap_or("-"),
+    )
+}
+
+pub fn note_json(note: &Note, note_id: &str) -> Value {
+    let cards = crate::note::cards_of(&note.body);
+    json!({
+        "noteId": note_id,
+        "version": note.version,
+        "cards": cards.iter().map(|c| json!({
+            "index": c.index,
+            "id": c.id,
+            "type": c.kind,
+            "author": c.author,
+            "texts": c.texts,
+            "otherGadgets": c.other_gadgets,
+        })).collect::<Vec<_>>(),
+    })
+}

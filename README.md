@@ -1,0 +1,89 @@
+# loilonote
+
+ロイロノートの授業・ノート・カードをターミナルから読み書きする非公式 CLI（Rust）。
+
+> 非公式です。ロイロノートおよび LoiLo 社とは一切関係ありません。
+> 利用は自己責任で、所属組織の規約・ポリシーに従ってください。
+
+## できること
+
+| コマンド | 内容 |
+|---|---|
+| `loilonote login` | ブラウザを開いてログイン（Google / ロイロID / Microsoft） |
+| `loilonote courses` | 授業一覧 |
+| `loilonote notes <courseId>` | ノート一覧 |
+| `loilonote read <noteId>` | カードの本文を表示 |
+| `loilonote search <keyword>` | ノート名を検索 |
+| `loilonote whoami` | 自分の情報 |
+| `loilonote new <courseId> <name> [text...]` | ノートを新規作成（text ごとにカード） |
+| `loilonote append <noteId> <courseId> <text...>` | カードを追加 |
+| `loilonote set <noteId> <courseId> <index> <text...>` | カードの本文を書き換え |
+| `loilonote rename <noteId> <newName...>` | ノート名を変更 |
+| `loilonote delete <noteId>` | ノートを削除（危険） |
+
+`--json` を付けると JSON で出力します（`courses` / `notes` / `read` / `whoami`）。
+
+書き込みは必ず `~/.loilonote/backups/` に元の `.lnnote` を保存してから行い、
+`version` を +1 して送ります（楽観的ロック）。
+
+## 必要なもの
+
+- Rust 1.75 以上
+- Chromium（Playwright 同梱のもので可。**Google Chrome のインストールは不要**）
+
+```sh
+# Playwright の Chromium を使う場合（Node.js が必要）
+npx playwright-core install chromium
+```
+
+`LOILONOTE_BROWSER` で任意の Chromium 系実行ファイルを指定できます。
+
+## ビルドとインストール
+
+```sh
+cargo build --release
+cargo install --path .
+```
+
+`loilonote` が `~/.cargo/bin` に入ります。
+
+## 使い方
+
+```sh
+loilonote login          # 初回だけ。ブラウザでログインするとトークンを保存
+loilonote courses        # 授業IDを確認
+loilonote notes 12345678 # ノートIDを確認
+loilonote read 87654321  # カードを読む
+
+# カードを作る
+loilonote new 12345678 "今日の振り返り" "1時間目: 化学" "2時間目: 数学"
+
+# 既存ノートにカードを足す
+loilonote append 87654321 12345678 "追加のメモ"
+```
+
+認証は `.profile`（Chromium のプロファイル）と `token.json` に保存され、
+`~/.loilonote/` 以下に置かれます。`loilonote logout` で削除できます。
+
+### 保存先
+
+| パス | 内容 |
+|---|---|
+| `~/.loilonote/profile/` | Chromium のプロファイル |
+| `~/.loilonote/token.json` | `auth_token`（20時間で更新・600） |
+| `~/.loilonote/cookies.json` | セッション Cookie（600） |
+| `~/.loilonote/backups/` | 書き込み前の `.lnnote` |
+
+`LOILONOTE_HOME` で丸ごと移動できます。
+
+## 仕組み
+
+- ログインとトークン取得: Chromium を `--remote-debugging-port=0` で起動し、
+  DevTools Protocol の `Network.requestWillBeSent` から `auth_token` を拾う。
+  保存前に `/api/courses/v3` で実際に通るか検証する。
+- API: `https://n.loilo.tv`（`auth_token` をクエリに付与）
+- ノート: `.lnnote`（ZIP。`version` / `header` / `body` の 3 エントリ）
+
+## ライセンス
+
+MIT
