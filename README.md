@@ -25,6 +25,9 @@
 | `loilonote dump <noteId> [--out file]` | `.lnnote` を保存 |
 | `loilonote open <file>` | ローカルの `.lnnote` / `.lnfragment` を表示 |
 | `loilonote find <noteId> <keyword>` | カード本文を検索 |
+| `loilonote fragment <noteId>` | 提出用 `.lnfragment` を作る |
+| `loilonote check <noteId\|file>` | 提出できる構造か確認 |
+| `loilonote submit <noteId> <courseId> <n>` | 提出（既定はドライラン、`--send` で送信） |
 | `loilonote new <courseId> <name> [text...]` | ノートを新規作成（text ごとにカード） |
 | `loilonote append <noteId> <courseId> <text...>` | カードを追加 |
 | `loilonote set <noteId> <courseId> <index> <text...>` | カードの本文を書き換え |
@@ -44,6 +47,20 @@ loilonote open 87654321.lnnote     # 手元のファイルを表示
 loilonote doc 275081815            # 資料（.lnfragment）のカード
 loilonote find 87654321 キーワード  # カード本文を検索
 ```
+
+### 提出する
+
+```sh
+loilonote assignments <courseId>                    # 提出物の番号を確認
+loilonote check 87654321                            # 構造チェック
+loilonote fragment 87654321 --cards 0,1 --out a.lnfragment
+loilonote submit 87654321 <courseId> 3              # ドライラン（何も送らない）
+loilonote submit 87654321 <courseId> 3 --send       # 実際に提出
+```
+
+`submit` は既定でドライランです。`--send` を付けたときだけ、
+`.lnfragment` と白いサムネイル（240x180 / 480x360）をアップロードして送信します。
+`--cards 0,1` で対象カードを絞れます（最大 30 枚）。
 
 書き込みは必ず `~/.loilonote/backups/` に元の `.lnnote` を保存してから行い、
 `version` を +1 して送ります（楽観的ロック）。

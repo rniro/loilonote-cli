@@ -1,5 +1,6 @@
 //! `.lnnote`（ZIP）の解析・生成と、カード（frame）の組み立て
 
+use std::collections::{BTreeSet, HashSet};
 use std::io::{Read, Write};
 
 use anyhow::{anyhow, Context, Result};
@@ -243,8 +244,249 @@ pub fn cards_of(body: &Value) -> Vec<Card> {
         .collect()
 }
 
-// ---------------- UUID / 乱数（外部クレートなし） ----------------
+// ---------------- .lnfragment（提出・資料） ----------------
 
+/// カード群から `features` を算出する（実機の .lnfragment と同じ規則）
+pub fn compute_features(frames: &[Value]) -> Vec<String> {
+    let mut set: BTreeSet<String> = BTreeSet::new();
+    set.insert("sheet".to_string());
+    for f in frames {
+        let kind = f.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        let Some(g) = f.get("gadgets").and_then(|v| v.as_object()) else {
+            continue;
+        };
+        if kind == "quiz" || g.contains_key("quiz") {
+            set.insert("quiz".to_string());
+        }
+        if kind == "attendance" {
+            set.insert("attendance".to_string());
+        }
+        if g.get("title")
+            .and_then(|t| t.get("enable_hanging_punctuation"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
+            set.insert("hangingPunctuation".to_string());
+        }
+        if g.contains_key("math") || g.contains_key("math_object") || g.contains_key("mathObject") {
+            set.insert("mathObject".to_string());
+        }
+        if g.contains_key("masking_eraser") {
+            set.insert("maskingEraser".to_string());
+        }
+    }
+    set.into_iter().collect()
+}
+
+/// `.lnnote` の body から `.lnfragment` の body を組み立てる。
+///
+/// `keep` を渡すとその index のカードだけを残す（None なら全部）。
+pub fn build_fragment_body(note_body: &Value, keep: Option<&[usize]>) -> Value {
+    let src = note_body.get("data").cloned().unwrap_or_else(|| json!({}));
+    let all: Vec<Value> = src
+        .get("frames")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    let keep_idx: Vec<usize> = match keep {
+        Some(k) => k.iter().copied().filter(|i| *i < all.len()).collect(),
+        None => (0..all.len()).collect(),
+    };
+    let frames: Vec<Value> = keep_idx.iter().map(|i| all[*i].clone()).collect();
+    let keep_ids: HashSet<&str> = frames
+        .iter()
+        .filter_map(|f| f.get("id").and_then(|v| v.as_str()))
+        .collect();
+
+    let id_kept = |v: &Value| -> bool {
+        v.get("id")
+            .and_then(|x| x.as_str())
+            .map(|id| keep_ids.contains(id))
+            .unwrap_or(false)
+    };
+
+    let tree: Vec<Value> = src
+        .get("tree_states")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(id_kept)
+        .map(|mut t| {
+            let children: Vec<Value> = t
+                .get("children")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(id_kept)
+                .collect();
+            t["children"] = Value::Array(children);
+            t
+        })
+        .collect();
+
+    let connections: Vec<Value> = src
+        .get("connections")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|c| {
+            let from = c.get("from").and_then(|v| v.as_str());
+            let to = c.get("to").and_then(|v| v.as_str());
+            matches!((from, to), (Some(f), Some(t)) if keep_ids.contains(f) && keep_ids.contains(t))
+        })
+        .collect();
+
+    let features = compute_features(&frames);
+    let data = json!({
+        "metadata": { "created_by": "web" },
+        "frames": frames,
+        "connections": connections,
+        "group_states": src.get("group_states").cloned().unwrap_or_else(|| json!([])),
+        "fold_states": src.get("fold_states").cloned().unwrap_or_else(|| json!([])),
+        "tree_states": tree,
+        "favorite_items": src
+            .get("favorite_items")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|x| id_kept(x))
+            .collect::<Vec<_>>(),
+        "pinned_items": src
+            .get("pinned_items")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|x| id_kept(x))
+            .collect::<Vec<_>>(),
+    });
+
+    // 実機の .lnfragment と同じく、entire_body と外側の両方に展開する
+    let entire_body = json!({
+        "format": "note",
+        "version": FORMAT_VERSION,
+        "features": features,
+        "data": data,
+    });
+
+    let d = entire_body
+        .pointer("/data")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    json!({
+        "entire_body": entire_body,
+        "frames": d.get("frames").cloned().unwrap_or_else(|| json!([])),
+        "connections": d.get("connections").cloned().unwrap_or_else(|| json!([])),
+        "group_states": d.get("group_states").cloned().unwrap_or_else(|| json!([])),
+        "fold_states": d.get("fold_states").cloned().unwrap_or_else(|| json!([])),
+        "tree_states": d.get("tree_states").cloned().unwrap_or_else(|| json!([])),
+        "favorite_items": d.get("favorite_items").cloned().unwrap_or_else(|| json!([])),
+        "pinned_items": d.get("pinned_items").cloned().unwrap_or_else(|| json!([])),
+    })
+}
+
+/// `.lnfragment` を ZIP（body のみ）にする
+pub fn build_fragment(body: &Value) -> Result<Vec<u8>> {
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut w = zip::ZipWriter::new(&mut buf);
+        let opts =
+            zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        w.start_file("body", opts)?;
+        w.write_all(serde_json::to_string(body)?.as_bytes())?;
+        w.finish()?;
+    }
+    Ok(buf.into_inner())
+}
+
+/// 提出前の構造チェック。問題点を文字列で返す（空なら OK）。
+pub fn check_note(body: &Value) -> Vec<String> {
+    let mut issues = Vec::new();
+    let frames = body
+        .pointer("/data/frames")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    if frames.is_empty() {
+        issues.push("カードが 1 枚もありません".into());
+    }
+
+    let features: Vec<&str> = body
+        .get("features")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
+        .unwrap_or_default();
+    if !features.contains(&"sheet") {
+        issues.push("features に \"sheet\" がありません".into());
+    }
+    if !features.contains(&"hangingPunctuation") {
+        issues.push("features に \"hangingPunctuation\" がありません".into());
+    }
+
+    let mut ids: HashSet<&str> = HashSet::new();
+    for (i, f) in frames.iter().enumerate() {
+        match f.get("id").and_then(|v| v.as_str()) {
+            Some(id) => {
+                if !ids.insert(id) {
+                    issues.push(format!("カード {} の id が重複しています: {id}", i + 1));
+                }
+            }
+            None => issues.push(format!("カード {} に id がありません", i + 1)),
+        }
+    }
+
+    let mut tree_ids: HashSet<&str> = HashSet::new();
+    if let Some(arr) = body.pointer("/data/tree_states").and_then(|v| v.as_array()) {
+        for t in arr {
+            collect_tree_ids(t, &mut tree_ids);
+        }
+    }
+    for id in &ids {
+        if !tree_ids.contains(id) {
+            issues.push(format!("tree_states にカード {id} がありません"));
+        }
+    }
+
+    if let Some(conns) = body.pointer("/data/connections").and_then(|v| v.as_array()) {
+        for c in conns {
+            for key in ["from", "to"] {
+                if let Some(id) = c.get(key).and_then(|v| v.as_str()) {
+                    if !ids.contains(id) {
+                        issues.push(format!(
+                            "connections の {key} が存在しないカードを指しています: {id}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    issues
+}
+
+fn collect_tree_ids<'a>(node: &'a Value, out: &mut HashSet<&'a str>) {
+    if let Some(id) = node.get("id").and_then(|v| v.as_str()) {
+        out.insert(id);
+    }
+    if let Some(children) = node.get("children").and_then(|v| v.as_array()) {
+        for c in children {
+            match c.as_str() {
+                Some(id) => {
+                    out.insert(id);
+                }
+                None => collect_tree_ids(c, out),
+            }
+        }
+    }
+}
+
+// ---------------- UUID / 乱数（外部クレートなし） ----------------
 fn urandom(n: usize) -> Vec<u8> {
     let mut buf = vec![0u8; n];
     if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
@@ -350,5 +592,54 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("ZIP ではありません"));
+    }
+
+    fn fragment_source() -> Value {
+        json!({
+            "format": "note", "version": FORMAT_VERSION,
+            "data": {
+                "frames": [
+                    { "id": "a", "type": "title", "gadgets": { "title": { "text": "A" } } },
+                    { "id": "b", "type": "pdf", "gadgets": { "sheet": {}, "quiz": {} } }
+                ],
+                "connections": [ { "from": "a", "to": "b" }, { "from": "b", "to": "a" } ],
+                "tree_states": [ { "id": "a", "children": [ { "id": "b", "children": [] } ] } ],
+                "favorite_items": [], "pinned_items": []
+            }
+        })
+    }
+
+    #[test]
+    fn fragment_keeps_selected_cards_and_refs() {
+        let frag = build_fragment_body(&fragment_source(), Some(&[0]));
+        assert!(frag.get("entire_body").is_some());
+        let frames = frag["frames"].as_array().unwrap();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0]["id"], "a");
+        // b を指す接続は落ちる
+        assert_eq!(frag["connections"].as_array().unwrap().len(), 0);
+        // tree は a だけ残り、子 b は落ちる
+        assert_eq!(frag["tree_states"].as_array().unwrap().len(), 1);
+        assert!(frag["tree_states"][0]["children"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        // quiz を含む b は残っていないので features は sheet のみ
+        assert_eq!(frag["entire_body"]["features"], json!(["sheet"]));
+    }
+
+    #[test]
+    fn check_accepts_nested_tree_and_reports_missing_features() {
+        let mut body = fragment_source();
+        body["data"]["tree_states"] = json!([
+            { "id": "a", "children": [ { "id": "b", "children": [] } ] }
+        ]);
+        body["data"]["connections"] = json!([]);
+        body["features"] = json!(["sheet", "hangingPunctuation"]);
+        assert!(check_note(&body).is_empty(), "{:?}", check_note(&body));
+
+        body["features"] = json!([]);
+        let issues = check_note(&body);
+        assert!(issues.iter().any(|i| i.contains("hangingPunctuation")));
     }
 }

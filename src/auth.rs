@@ -45,13 +45,16 @@ pub fn login(paths: &Paths) -> Result<String> {
     println!("   ・ロイロでログイン  … 学校ID / ユーザーID / パスワード");
     println!("   ・Microsoft でログイン");
     println!();
-    println!(" ログインを検知すると自動で保存します（最大10分）。中止は Ctrl+C。");
-    println!("─────────────────────────────────────────────");
-
     let timeout = std::env::var("LOILONOTE_LOGIN_TIMEOUT")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(600);
+
+    println!(
+        " ログインを検知すると自動で保存します（最大{}分）。中止は Ctrl+C。",
+        timeout / 60
+    );
+    println!("─────────────────────────────────────────────");
 
     let result = (|| -> Result<String> {
         b.navigate(LOGIN_URL)?;

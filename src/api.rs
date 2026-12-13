@@ -414,6 +414,66 @@ impl Api {
     pub fn download_document(&self, doc_id: &str) -> Result<Vec<u8>> {
         self.get_bytes(&format!("/api/documents/{doc_id}"))
     }
+
+    // ---------------- 提出 ----------------
+
+    /// サムネイルなどのファイルをアップロードし、`{ id, ... }` を返す
+    pub fn upload_generic_file(&self, bytes: Vec<u8>, extension: &str) -> Result<Value> {
+        let res = self
+            .http
+            .post(format!(
+                "{API}/api/generic_files?extension={extension}&auth_token={}",
+                self.token
+            ))
+            .header("Content-Type", "image/png")
+            .body(bytes)
+            .send()?;
+        let status = res.status();
+        let text = res.text().unwrap_or_default();
+        if !status.is_success() {
+            return Err(anyhow!(
+                "HTTP {} /api/generic_files — {}",
+                status.as_u16(),
+                text.chars().take(200).collect::<String>()
+            ));
+        }
+        Ok(serde_json::from_str(&text).unwrap_or(Value::String(text)))
+    }
+
+    /// `.lnfragment` とサムネイルを提出する
+    pub fn submit(
+        &self,
+        course_id: &str,
+        submission_number: &str,
+        fragment: Vec<u8>,
+        thumbnails: &Value,
+    ) -> Result<Value> {
+        let part = reqwest::blocking::multipart::Part::bytes(fragment)
+            .file_name("document.lnfragment")
+            .mime_str("application/octet-stream")?;
+        let form = reqwest::blocking::multipart::Form::new()
+            .part("data", part)
+            .text("thumbnails", thumbnails.to_string())
+            .text("annotation_thumbnails", "[]");
+
+        let res = self
+            .http
+            .post(self.url(&format!(
+                "/api/courses/{course_id}/submissions/{submission_number}/v2"
+            )))
+            .multipart(form)
+            .send()?;
+        let status = res.status();
+        let text = res.text().unwrap_or_default();
+        if !status.is_success() {
+            return Err(anyhow!(
+                "HTTP {} /api/courses/{course_id}/submissions/{submission_number}/v2 — {}",
+                status.as_u16(),
+                text.chars().take(300).collect::<String>()
+            ));
+        }
+        Ok(serde_json::from_str(&text).unwrap_or(Value::String(text)))
+    }
 }
 
 /// 資料箱のノード

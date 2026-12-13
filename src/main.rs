@@ -27,6 +27,7 @@ mod auth;
 mod browser;
 mod config;
 mod note;
+mod png;
 mod timeutil;
 mod token;
 
@@ -193,10 +194,19 @@ fn run() -> Result<()> {
         }
 
         "open" => {
-            need(rest, 1, "loilonote open <file.lnnote>")?;
+            need(rest, 1, "loilonote open <file.lnnote> [--inspect]")?;
             let raw = std::fs::read(&rest[0])?;
             let parsed = note::parse_note(&raw)?;
-            print_cards(&parsed.body, &rest[0], &parsed.version);
+            let body = parsed
+                .body
+                .get("entire_body")
+                .cloned()
+                .unwrap_or_else(|| parsed.body.clone());
+            if rest.iter().any(|a| a == "--inspect") {
+                inspect_note(&rest[0], raw.len(), &parsed);
+            } else {
+                print_cards(&body, &rest[0], &parsed.version);
+            }
         }
 
         // 提出物・資料・タイムライン
@@ -388,6 +398,140 @@ fn run() -> Result<()> {
                 return Ok(());
             }
             print_cards(&body, &rest[0], &parsed.version);
+        }
+
+        // ---------------- 提出用 .lnfragment ----------------
+        "fragment" => {
+            need(
+                rest,
+                1,
+                "loilonote fragment <noteId|file> [--out file] [--cards 0,1,2]",
+            )?;
+            let (out, keep, _) =
+                parse_fragment_flags(&rest[1..], format!("{}.lnfragment", rest[0]))?;
+            let note = if std::path::Path::new(&rest[0]).exists() {
+                note::parse_note(&std::fs::read(&rest[0])?)?
+            } else {
+                let api = Api::new(token::get(&paths, false)?)?;
+                api.download_note(&rest[0])?
+            };
+            report_issues(&note::check_note(&note.body));
+            let body = note::build_fragment_body(&note.body, keep.as_deref());
+            let zip = note::build_fragment(&body)?;
+            std::fs::write(&out, &zip)?;
+            let n = body
+                .get("frames")
+                .and_then(|v| v.as_array())
+                .map(|v| v.len())
+                .unwrap_or(0);
+            println!("保存しました: {out}（{n} カード / {} バイト）", zip.len());
+        }
+
+        "check" => {
+            need(rest, 1, "loilonote check <noteId|file>")?;
+            let body = if std::path::Path::new(&rest[0]).exists() {
+                let raw = std::fs::read(&rest[0])?;
+                let parsed = note::parse_note(&raw)?;
+                parsed
+                    .body
+                    .get("entire_body")
+                    .cloned()
+                    .unwrap_or(parsed.body)
+            } else {
+                let api = Api::new(token::get(&paths, false)?)?;
+                api.download_note(&rest[0])?.body
+            };
+            let issues = note::check_note(&body);
+            if issues.is_empty() {
+                println!("OK: 提出できる構造です");
+            } else {
+                report_issues(&issues);
+            }
+            let cards = cards_of(&body).len();
+            println!(
+                "カード {cards} 枚 / features: {}",
+                body.get("features")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a
+                        .iter()
+                        .filter_map(|x| x.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", "))
+                    .unwrap_or_default()
+            );
+        }
+
+        "submit" => {
+            need(
+                rest,
+                3,
+                "loilonote submit <noteId> <courseId> <number> [--cards 0,1] [--send]",
+            )?;
+            let (_, keep, send) = parse_fragment_flags(&rest[3..], String::new())?;
+            let api = Api::new(token::get(&paths, false)?)?;
+            let note = api.download_note(&rest[0])?;
+            let issues = note::check_note(&note.body);
+            report_issues(&issues);
+
+            let frames = note
+                .body
+                .pointer("/data/frames")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            let mut targets: Vec<usize> = match &keep {
+                Some(k) => k.iter().copied().filter(|i| *i < frames.len()).collect(),
+                None => (0..frames.len()).collect(),
+            };
+            if targets.is_empty() {
+                targets.push(0);
+            }
+            targets.truncate(30); // 多すぎると遅い
+
+            let body = note::build_fragment_body(&note.body, Some(&targets));
+            let zip = note::build_fragment(&body)?;
+            println!(
+                "提出データ: {} カード / {} バイト（{}）",
+                body.get("frames")
+                    .and_then(|v| v.as_array())
+                    .map(|v| v.len())
+                    .unwrap_or(0),
+                zip.len(),
+                rest[2]
+            );
+
+            if !send {
+                println!(
+                    "サムネイル対象: {} 枚（index: {}）",
+                    targets.len(),
+                    targets
+                        .iter()
+                        .take(10)
+                        .map(|i| i.to_string())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                );
+                println!("[ドライラン] 送信していません。実行するには --send を付けてください");
+                return Ok(());
+            }
+
+            // 白いサムネイル（240x180 / 480x360）をアップロード
+            let mut thumbs = Vec::new();
+            for (n, idx) in targets.iter().enumerate() {
+                let small =
+                    api.upload_generic_file(png::solid_png(240, 180, [255, 255, 255]), ".png")?;
+                let medium =
+                    api.upload_generic_file(png::solid_png(480, 360, [255, 255, 255]), ".png")?;
+                thumbs.push(json!({
+                    "index": idx,
+                    "small": small.get("id").cloned().unwrap_or(small),
+                    "medium": medium.get("id").cloned().unwrap_or(medium),
+                }));
+                println!("  サムネイル {}/{}（カード {}）", n + 1, targets.len(), idx);
+            }
+
+            let res = api.submit(&rest[1], &rest[2], zip, &json!(thumbs))?;
+            println!("提出しました: {}", truncate(&res.to_string(), 300));
         }
 
         "search" => {
@@ -591,7 +735,12 @@ fn print_cards(body: &serde_json::Value, label: &str, version: &str) {
 }
 
 fn inspect_note(id: &str, bytes: usize, note: &note::Note) {
-    let body = &note.body;
+    let unwrapped = note
+        .body
+        .get("entire_body")
+        .cloned()
+        .unwrap_or_else(|| note.body.clone());
+    let body = &unwrapped;
     let frames = body
         .pointer("/data/frames")
         .and_then(|v| v.as_array())
@@ -739,6 +888,65 @@ fn truncate(s: &str, max: usize) -> String {
     out.replace('\n', " ")
 }
 
+/// `--out` / `--cards` / `--send` を読む
+fn parse_fragment_flags(
+    args: &[String],
+    default_out: String,
+) -> Result<(String, Option<Vec<usize>>, bool)> {
+    let mut out = default_out;
+    let mut keep: Option<Vec<usize>> = None;
+    let mut send = false;
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if a == "--out" && i + 1 < args.len() {
+            out = args[i + 1].clone();
+            i += 2;
+        } else if a == "--cards" && i + 1 < args.len() {
+            keep = Some(parse_indexes(&args[i + 1])?);
+            i += 2;
+        } else if let Some(v) = a.strip_prefix("--out=") {
+            out = v.to_string();
+            i += 1;
+        } else if let Some(v) = a.strip_prefix("--cards=") {
+            keep = Some(parse_indexes(v)?);
+            i += 1;
+        } else if a == "--send" {
+            send = true;
+            i += 1;
+        } else {
+            return Err(anyhow!("不明な引数: {a}（--out / --cards / --send のみ）"));
+        }
+    }
+    Ok((out, keep, send))
+}
+
+fn parse_indexes(s: &str) -> Result<Vec<usize>> {
+    let mut v: Vec<usize> = Vec::new();
+    for part in s.split(',') {
+        let t = part.trim();
+        if t.is_empty() {
+            continue;
+        }
+        v.push(
+            t.parse()
+                .map_err(|_| anyhow!("カード番号は 0 以上の整数: {t}"))?,
+        );
+    }
+    if v.is_empty() {
+        return Err(anyhow!("--cards にカード番号がありません"));
+    }
+    v.sort_unstable();
+    v.dedup();
+    Ok(v)
+}
+
+fn report_issues(issues: &[String]) {
+    for i in issues {
+        println!("⚠ {i}");
+    }
+}
+
 fn whoami(paths: &Paths, api: &Api) -> Result<Me> {
     let cookies = auth::cookies_for_api(paths)?;
     api.whoami(&cookies)?.ok_or_else(|| {
@@ -771,11 +979,16 @@ fn print_help() {
   loilonote timeline <courseId> [count]      タイムライン
   loilonote doc <documentId> [--json]        資料を読む（.lnfragment）
 
+提出用:
+  loilonote fragment <noteId|file> [--out f] [--cards 0,1]  .lnfragment を作る
+  loilonote check <noteId|file>                          提出できる構造か確認
+  loilonote submit <noteId> <courseId> <n> [--cards ..]  提出（既定はドライラン、--send で送信）
+
 ノートの構造を調べる:
   loilonote body <noteId>                    ノートの body を JSON で表示
   loilonote inspect <noteId>                 構造の要約（型・gadget・tree）
   loilonote dump <noteId> [--out file]       .lnnote を保存
-  loilonote open <file>                      ローカルの .lnnote / .lnfragment を表示
+  loilonote open <file> [--inspect]          ローカルの .lnnote / .lnfragment を表示
   loilonote find <noteId> <keyword>          カード本文を検索
 
 書き込み:
