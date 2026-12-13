@@ -565,9 +565,14 @@ pub fn load_cookies(paths: &Paths) -> Vec<Value> {
 }
 
 pub fn json_note_summary(n: &Value) -> String {
+    let id = match n.get("id") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(x)) => x.to_string(),
+        _ => "-".to_string(),
+    };
     format!(
         "{}\t{}\t{}",
-        n.get("id").and_then(|v| v.as_str()).unwrap_or("-"),
+        id,
         n.get("updated_at").and_then(|v| v.as_str()).unwrap_or("-"),
         n.get("name").and_then(|v| v.as_str()).unwrap_or("-"),
     )

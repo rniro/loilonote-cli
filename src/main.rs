@@ -700,7 +700,7 @@ fn run() -> Result<()> {
 fn print_cards(body: &serde_json::Value, label: &str, version: &str) {
     let cards = cards_of(body);
     println!(
-        "ノート {}（format {}）— {} カード",
+        "ノート {}（version {}）— {} カード",
         label,
         version,
         cards.len()

@@ -217,7 +217,16 @@ pub fn cards_of(body: &Value) -> Vec<Card> {
                     }
                 }
                 for key in g.keys() {
-                    if !["title", "text", "rich_text", "text_box", "drawn"].contains(&key.as_str())
+                    if ![
+                        "title",
+                        "text",
+                        "rich_text",
+                        "text_box",
+                        "drawn",
+                        "bgm",
+                        "sheet",
+                    ]
+                    .contains(&key.as_str())
                     {
                         other_gadgets.push(key.clone());
                     }
