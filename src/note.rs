@@ -4,6 +4,8 @@ use std::collections::{BTreeSet, HashSet};
 use std::io::{Read, Write};
 
 use anyhow::{anyhow, Context, Result};
+
+use crate::i18n;
 use serde_json::{json, Value};
 
 pub const FORMAT_VERSION: &str = "3.15.0.0";
@@ -20,18 +22,33 @@ pub struct Note {
 pub fn parse_note(bytes: &[u8]) -> Result<Note> {
     if bytes.len() < 2 || &bytes[0..2] != b"PK" {
         let head = String::from_utf8_lossy(&bytes[..bytes.len().min(120)]);
-        return Err(anyhow!("ZIP ではありません: {}", head.trim()));
+        return Err(anyhow!(if i18n::is_en() {
+            format!("Not a ZIP file: {}", head.trim())
+        } else {
+            format!("ZIP ではありません: {}", head.trim())
+        }));
     }
-    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).context("ZIP を開けません")?;
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes))
+        .context(i18n::pick("ZIP を開けません", "Cannot open the ZIP"))?;
 
-    let body_raw =
-        read_entry(&mut zip, "body")?.ok_or_else(|| anyhow!("ZIP 内に body がありません"))?;
+    let body_raw = read_entry(&mut zip, "body")?.ok_or_else(|| {
+        anyhow!(i18n::pick(
+            "ZIP 内に body がありません",
+            "No body in the ZIP"
+        ))
+    })?;
     let header_raw = read_entry(&mut zip, "header")?;
     let version_raw = read_entry(&mut zip, "version")?;
 
-    let body: Value = serde_json::from_str(&body_raw).context("body が JSON ではありません")?;
+    let body: Value = serde_json::from_str(&body_raw).context(i18n::pick(
+        "body が JSON ではありません",
+        "body is not JSON",
+    ))?;
     let header = match header_raw {
-        Some(h) => Some(serde_json::from_str(&h).context("header が JSON ではありません")?),
+        Some(h) => Some(serde_json::from_str(&h).context(i18n::pick(
+            "header が JSON ではありません",
+            "header is not JSON",
+        ))?),
         None => None,
     };
     let version = version_raw
@@ -56,8 +73,13 @@ fn read_entry<R: Read + std::io::Seek>(
         Err(e) => return Err(e.into()),
     };
     let mut s = String::new();
-    f.read_to_string(&mut s)
-        .with_context(|| format!("{name} を読めません"))?;
+    f.read_to_string(&mut s).with_context(|| {
+        if i18n::is_en() {
+            format!("Cannot read {name}")
+        } else {
+            format!("{name} を読めません")
+        }
+    })?;
     Ok(Some(s))
 }
 
@@ -299,7 +321,11 @@ fn card_detail(kind: &str, content: Option<&Value>, asset: Option<&Asset>) -> Op
                 }
             }
             if let Some(n) = c.get("question_count").and_then(|v| v.as_u64()) {
-                parts.push(format!("{n}問"));
+                parts.push(if i18n::is_en() {
+                    format!("{n} questions")
+                } else {
+                    format!("{n}問")
+                });
             }
             if let Some(p) = c.get("preset").and_then(|v| v.as_str()) {
                 parts.push(p.to_string());
@@ -316,7 +342,11 @@ fn card_detail(kind: &str, content: Option<&Value>, asset: Option<&Asset>) -> Op
                     parts.push(ext.clone());
                 }
                 if let Some(page) = c.get("page_index").and_then(|v| v.as_u64()) {
-                    parts.push(format!("{}ページ目", page + 1));
+                    parts.push(if i18n::is_en() {
+                        format!("page {}", page + 1)
+                    } else {
+                        format!("{}ページ目", page + 1)
+                    });
                 }
             }
             if let Some(uri) = c.get("uri").and_then(|v| v.as_str()) {
@@ -330,7 +360,7 @@ fn card_detail(kind: &str, content: Option<&Value>, asset: Option<&Asset>) -> Op
     if parts.is_empty() {
         None
     } else {
-        Some(parts.join("・"))
+        Some(parts.join(i18n::pick("・", " / ")))
     }
 }
 
@@ -504,7 +534,7 @@ pub fn check_note(body: &Value) -> Vec<String> {
         .unwrap_or_default();
 
     if frames.is_empty() {
-        issues.push("カードが 1 枚もありません".into());
+        issues.push(i18n::pick("カードが 1 枚もありません", "No cards").into());
     }
 
     let features: Vec<&str> = body
@@ -513,10 +543,22 @@ pub fn check_note(body: &Value) -> Vec<String> {
         .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
         .unwrap_or_default();
     if !features.contains(&"sheet") {
-        issues.push("features に \"sheet\" がありません".into());
+        issues.push(
+            i18n::pick(
+                "features に \"sheet\" がありません",
+                "features is missing \"sheet\"",
+            )
+            .into(),
+        );
     }
     if !features.contains(&"hangingPunctuation") {
-        issues.push("features に \"hangingPunctuation\" がありません".into());
+        issues.push(
+            i18n::pick(
+                "features に \"hangingPunctuation\" がありません",
+                "features is missing \"hangingPunctuation\"",
+            )
+            .into(),
+        );
     }
 
     let mut ids: HashSet<&str> = HashSet::new();
@@ -524,10 +566,18 @@ pub fn check_note(body: &Value) -> Vec<String> {
         match f.get("id").and_then(|v| v.as_str()) {
             Some(id) => {
                 if !ids.insert(id) {
-                    issues.push(format!("カード {} の id が重複しています: {id}", i + 1));
+                    issues.push(if i18n::is_en() {
+                        format!("Card {} has a duplicate id: {id}", i + 1)
+                    } else {
+                        format!("カード {} の id が重複しています: {id}", i + 1)
+                    });
                 }
             }
-            None => issues.push(format!("カード {} に id がありません", i + 1)),
+            None => issues.push(if i18n::is_en() {
+                format!("Card {} has no id", i + 1)
+            } else {
+                format!("カード {} に id がありません", i + 1)
+            }),
         }
     }
 
@@ -539,7 +589,11 @@ pub fn check_note(body: &Value) -> Vec<String> {
     }
     for id in &ids {
         if !tree_ids.contains(id) {
-            issues.push(format!("tree_states にカード {id} がありません"));
+            issues.push(if i18n::is_en() {
+                format!("Card {id} is missing from tree_states")
+            } else {
+                format!("tree_states にカード {id} がありません")
+            });
         }
     }
 
@@ -548,9 +602,11 @@ pub fn check_note(body: &Value) -> Vec<String> {
             for key in ["from", "to"] {
                 if let Some(id) = c.get(key).and_then(|v| v.as_str()) {
                     if !ids.contains(id) {
-                        issues.push(format!(
-                            "connections の {key} が存在しないカードを指しています: {id}"
-                        ));
+                        issues.push(if i18n::is_en() {
+                            format!("connections.{key} points to a missing card: {id}")
+                        } else {
+                            format!("connections の {key} が存在しないカードを指しています: {id}")
+                        });
                     }
                 }
             }

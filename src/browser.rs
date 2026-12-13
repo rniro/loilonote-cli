@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use crate::i18n;
+
 use anyhow::{anyhow, Context, Result};
 use serde_json::{json, Value};
 use tungstenite::stream::MaybeTlsStream;
@@ -43,13 +45,22 @@ impl Browser {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
 
-        let child = cmd
-            .spawn()
-            .with_context(|| format!("Chromium を起動できません: {}", exe.display()))?;
+        let child = cmd.spawn().with_context(|| {
+            if i18n::is_en() {
+                format!("Cannot launch Chromium: {}", exe.display())
+            } else {
+                format!("Chromium を起動できません: {}", exe.display())
+            }
+        })?;
         let port = wait_port(&port_file, Duration::from_secs(25))?;
         let ws_url = page_ws_url(port)?;
-        let (mut ws, _) =
-            connect(&ws_url).with_context(|| format!("CDP に接続できません: {ws_url}"))?;
+        let (mut ws, _) = connect(&ws_url).with_context(|| {
+            if i18n::is_en() {
+                format!("Cannot connect to CDP: {ws_url}")
+            } else {
+                format!("CDP に接続できません: {ws_url}")
+            }
+        })?;
         if let MaybeTlsStream::Plain(s) = ws.get_mut() {
             let _ = s.set_read_timeout(Some(Duration::from_millis(250)));
         }
@@ -106,7 +117,11 @@ impl Browser {
                 }
             }
         }
-        Err(anyhow!("CDP {method} がタイムアウトしました"))
+        Err(anyhow!(if i18n::is_en() {
+            format!("CDP {method} timed out")
+        } else {
+            format!("CDP {method} がタイムアウトしました")
+        }))
     }
 
     pub fn navigate(&mut self, url: &str) -> Result<()> {
@@ -218,10 +233,17 @@ fn wait_port(port_file: &Path, timeout: Duration) -> Result<u16> {
         }
         std::thread::sleep(Duration::from_millis(120));
     }
-    Err(anyhow!(
-        "Chromium のデバッグポートが開きませんでした（{}）",
-        port_file.display()
-    ))
+    Err(anyhow!(if i18n::is_en() {
+        format!(
+            "Chromium's debug port did not open ({})",
+            port_file.display()
+        )
+    } else {
+        format!(
+            "Chromium のデバッグポートが開きませんでした（{}）",
+            port_file.display()
+        )
+    }))
 }
 
 fn page_ws_url(port: u16) -> Result<String> {
@@ -248,7 +270,10 @@ fn page_ws_url(port: u16) -> Result<String> {
         }
         std::thread::sleep(Duration::from_millis(150));
     }
-    Err(anyhow!("CDP のページが見つかりませんでした"))
+    Err(anyhow!(i18n::pick(
+        "CDP のページが見つかりませんでした",
+        "No CDP page was found"
+    )))
 }
 
 /// Playwright 同梱の Chromium などを探す（Google Chrome は既定では使わない）
@@ -258,10 +283,11 @@ pub fn find_chromium() -> Result<PathBuf> {
         if p.exists() {
             return Ok(p);
         }
-        return Err(anyhow!(
-            "LOILONOTE_BROWSER のパスが存在しません: {}",
-            p.display()
-        ));
+        return Err(anyhow!(if i18n::is_en() {
+            format!("LOILONOTE_BROWSER path does not exist: {}", p.display())
+        } else {
+            format!("LOILONOTE_BROWSER のパスが存在しません: {}", p.display())
+        }));
     }
 
     let mut cands: Vec<PathBuf> = Vec::new();
@@ -307,7 +333,10 @@ pub fn find_chromium() -> Result<PathBuf> {
 
     cands.into_iter().next().ok_or_else(|| {
         anyhow!(
-            "Chromium が見つかりません。`npx playwright-core install chromium` を実行するか、LOILONOTE_BROWSER で実行ファイルを指定してください"
+            i18n::pick(
+                "Chromium が見つかりません。`npx playwright-core install chromium` を実行するか、LOILONOTE_BROWSER で実行ファイルを指定してください",
+                "Chromium was not found. Run `npx playwright-core install chromium`, or set LOILONOTE_BROWSER to the executable"
+            )
         )
     })
 }

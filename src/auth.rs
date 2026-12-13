@@ -9,6 +9,7 @@ use serde_json::Value;
 use crate::api::{cookie_header, load_cookies, save_cookies, verify_token};
 use crate::browser::Browser;
 use crate::config::{Paths, APP_URL, LOGIN_URL};
+use crate::say;
 use crate::token;
 
 /// トークン更新の方法
@@ -34,9 +35,10 @@ pub fn refresh_with_method(paths: &Paths) -> Result<(String, RefreshMethod)> {
         return Ok((tk, RefreshMethod::Session));
     }
     if !paths.profile().exists() {
-        return Err(anyhow!(
-            "未ログインです。まず `loilonote login` を実行してください"
-        ));
+        return Err(anyhow!(crate::i18n::pick(
+            "未ログインです。まず `loilonote login` を実行してください",
+            "Not signed in. Run `loilonote login` first."
+        )));
     }
     let mut b = Browser::launch(&paths.profile(), true)?;
     let result = (|| -> Result<(String, RefreshMethod)> {
@@ -44,7 +46,10 @@ pub fn refresh_with_method(paths: &Paths) -> Result<(String, RefreshMethod)> {
         let tk = b
             .wait_for_token(Duration::from_secs(60), verify_token)?
             .ok_or_else(|| {
-                anyhow!("auth_token を取得できませんでした。`loilonote login` でログインし直してください")
+                anyhow!(crate::i18n::pick(
+                    "auth_token を取得できませんでした。`loilonote login` でログインし直してください",
+                    "Could not obtain auth_token. Run `loilonote login` again."
+                ))
             })?;
         token::save(paths, &tk)?;
         let cookies = b.cookies(&["https://n.loilo.tv", "https://loilonote.app"])?;
@@ -104,7 +109,13 @@ fn extract_auth_token(html: &str) -> Option<String> {
 
 fn timeout_label(secs: u64) -> String {
     if secs < 60 {
-        format!("{secs}秒")
+        if crate::i18n::is_en() {
+            format!("{secs}s")
+        } else {
+            format!("{secs}秒")
+        }
+    } else if crate::i18n::is_en() {
+        format!("{} min", secs.div_ceil(60))
     } else {
         format!("{}分", secs.div_ceil(60))
     }
@@ -117,7 +128,10 @@ fn percent_decode(s: &str) -> Result<String> {
     while i < bytes.len() {
         if bytes[i] == b'%' {
             if i + 2 >= bytes.len() {
-                return Err(anyhow!("% の後が足りません"));
+                return Err(anyhow!(crate::i18n::pick(
+                    "% の後が足りません",
+                    "Incomplete percent escape"
+                )));
             }
             out.push(hex(bytes[i + 1])? * 16 + hex(bytes[i + 2])?);
             i += 3;
@@ -126,7 +140,12 @@ fn percent_decode(s: &str) -> Result<String> {
             i += 1;
         }
     }
-    String::from_utf8(out).map_err(|e| anyhow!("URLデコードに失敗: {e}"))
+    String::from_utf8(out).map_err(|e| {
+        anyhow!(
+            crate::i18n::pick("URLデコードに失敗: ", "URL decode failed: ").to_string()
+                + &e.to_string()
+        )
+    })
 }
 
 fn hex(c: u8) -> Result<u8> {
@@ -134,7 +153,11 @@ fn hex(c: u8) -> Result<u8> {
         b'0'..=b'9' => Ok(c - b'0'),
         b'a'..=b'f' => Ok(c - b'a' + 10),
         b'A'..=b'F' => Ok(c - b'A' + 10),
-        _ => Err(anyhow!("16進数ではありません: {}", c as char)),
+        _ => Err(anyhow!(format!(
+            "{}{}",
+            crate::i18n::pick("16進数ではありません: ", "Not a hex digit: "),
+            c as char
+        ))),
     }
 }
 
@@ -143,36 +166,69 @@ pub fn login(paths: &Paths) -> Result<String> {
     paths.ensure()?;
 
     println!("─────────────────────────────────────────────");
-    println!(" Chromium でログインしてください（Chrome のインストールは不要）。");
-    println!();
-    println!("   ・Google でログイン  … 学校の Google アカウントを選択");
-    println!("   ・ロイロでログイン  … 学校ID / ユーザーID / パスワード");
-    println!("   ・Microsoft でログイン");
-    println!();
-    println!(" ログインURL: {LOGIN_URL}");
+    if crate::i18n::is_en() {
+        println!(" Sign in with Chromium (Google Chrome is not required).");
+        println!();
+        println!("   - Google     ... choose your school Google account");
+        println!("   - LoiLoNote  ... school ID / user ID / password");
+        println!("   - Microsoft");
+        println!();
+        println!(" Login URL: {LOGIN_URL}");
+    } else {
+        println!(" Chromium でログインしてください（Chrome のインストールは不要）。");
+        println!();
+        println!("   ・Google でログイン  … 学校の Google アカウントを選択");
+        println!("   ・ロイロでログイン  … 学校ID / ユーザーID / パスワード");
+        println!("   ・Microsoft でログイン");
+        println!();
+        println!(" ログインURL: {LOGIN_URL}");
+    }
     let timeout = std::env::var("LOILONOTE_LOGIN_TIMEOUT")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(600);
 
-    println!(
-        " ログインを検知すると自動で保存します（最大{}）。中止は Ctrl+C。",
-        timeout_label(timeout)
-    );
+    if crate::i18n::is_en() {
+        println!(
+            " The token is saved automatically after sign-in (timeout: {}). Ctrl+C to abort.",
+            timeout_label(timeout)
+        );
+    } else {
+        println!(
+            " ログインを検知すると自動で保存します（最大{}）。中止は Ctrl+C。",
+            timeout_label(timeout)
+        );
+    }
     println!("─────────────────────────────────────────────");
 
-    println!(" ブラウザを開いています…");
+    if crate::i18n::is_en() {
+        println!(" Opening the browser...");
+    } else {
+        println!(" ブラウザを開いています…");
+    }
     let mut b = Browser::launch(&paths.profile(), false)?;
 
     let result = (|| -> Result<String> {
         b.navigate(LOGIN_URL)?;
-        println!(
-            " 認証完了を確認しています…（最大{}）",
-            timeout_label(timeout)
-        );
+        if crate::i18n::is_en() {
+            println!(
+                " Waiting for sign-in (timeout: {})...",
+                timeout_label(timeout)
+            );
+        } else {
+            println!(
+                " 認証完了を確認しています…（最大{}）",
+                timeout_label(timeout)
+            );
+        }
         let tk = b
             .wait_for_token(Duration::from_secs(timeout), verify_token)?
-            .ok_or_else(|| anyhow!("ログインを検知できませんでした（タイムアウト）"))?;
+            .ok_or_else(|| {
+                anyhow!(crate::i18n::pick(
+                    "ログインを検知できませんでした（タイムアウト）",
+                    "Sign-in was not detected (timeout)"
+                ))
+            })?;
         token::save(paths, &tk)?;
         let cookies = b.cookies(&["https://n.loilo.tv", "https://loilonote.app"])?;
         save_cookies(paths, &cookies)?;
@@ -182,14 +238,25 @@ pub fn login(paths: &Paths) -> Result<String> {
     let tk = result?;
 
     println!();
-    println!("✔ ログインを検知しました（API で認証を確認済み）。");
-    println!(
-        "  token : {}…（約24時間有効・自動更新）",
-        &tk[..tk.len().min(6)]
-    );
-    println!("  保存先: {}", paths.home.display());
-    println!();
-    println!("次のコマンドで試せます:");
+    if crate::i18n::is_en() {
+        println!("✔ Signed in (verified against the API).");
+        println!(
+            "  token: {}... (valid about 24h, auto-refresh)",
+            &tk[..tk.len().min(6)]
+        );
+        println!("  saved to: {}", paths.home.display());
+        println!();
+        println!("Try:");
+    } else {
+        println!("✔ ログインを検知しました（API で認証を確認済み）。");
+        println!(
+            "  token : {}…（約24時間有効・自動更新）",
+            &tk[..tk.len().min(6)]
+        );
+        println!("  保存先: {}", paths.home.display());
+        println!();
+        println!("次のコマンドで試せます:");
+    }
     println!("  loilonote courses");
     println!("  loilonote notes <courseId>");
     println!("  loilonote read <noteId>");
@@ -216,12 +283,21 @@ pub fn status(paths: &Paths) -> Result<bool> {
                 })
                 .unwrap_or(-1);
             if left >= 0 {
-                println!("✓ セッションCookie: あり（connect.sid・残り約 {left} 日）");
+                say!(
+                    "✓ セッションCookie: あり（connect.sid・残り約 {left} 日）",
+                    "✓ Session cookie: present (connect.sid, about {left} days left)"
+                );
             } else {
-                println!("✓ セッションCookie: あり（connect.sid）");
+                say!(
+                    "✓ セッションCookie: あり（connect.sid）",
+                    "✓ Session cookie: present (connect.sid)"
+                );
             }
         }
-        None => println!("✗ セッションCookie: なし（`loilonote login` が必要）"),
+        None => say!(
+            "✗ セッションCookie: なし（`loilonote login` が必要）",
+            "✗ Session cookie: none (run `loilonote login`)"
+        ),
     }
 
     // キャッシュ → ダメならセッションから静かに取り直す
@@ -229,23 +305,36 @@ pub fn status(paths: &Paths) -> Result<bool> {
     if tk.is_none() {
         if let Some(t) = token_from_session(paths) {
             token::save(paths, &t)?;
-            println!("✓ auth_token: セッションから取得して更新");
+            say!(
+                "✓ auth_token: セッションから取得して更新",
+                "✓ auth_token: refreshed from the session"
+            );
             tk = Some(t);
         } else {
-            println!("✗ auth_token: 取得できません（`loilonote login`）");
+            say!(
+                "✗ auth_token: 取得できません（`loilonote login`）",
+                "✗ auth_token: unavailable (run `loilonote login`)"
+            );
         }
     } else {
-        println!("✓ auth_token: キャッシュあり");
+        say!("✓ auth_token: キャッシュあり", "✓ auth_token: cached");
     }
 
     match &tk {
         Some(t) => {
-            println!("✓ API接続: 成功（token: {}…）", &t[..t.len().min(6)]);
-            println!("→ ブラウザなしで操作できます");
+            say!(
+                "✓ API接続: 成功（token: {}…）",
+                "✓ API: reachable (token: {}...)",
+                &t[..t.len().min(6)]
+            );
+            say!(
+                "→ ブラウザなしで操作できます",
+                "→ You can use the CLI without a browser"
+            );
             Ok(true)
         }
         None => {
-            println!("✗ API接続: 未確認");
+            say!("✗ API接続: 未確認", "✗ API: not verified");
             Ok(false)
         }
     }

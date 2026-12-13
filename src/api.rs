@@ -7,6 +7,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::config::{Paths, API};
+use crate::i18n;
 use crate::note::{
     build_note, make_card, make_device_id, make_empty_body, make_header, parse_note,
     rebuild_tree_states, Note,
@@ -78,7 +79,10 @@ impl Api {
     }
 
     pub fn get_json(&self, path: &str) -> Result<Value> {
-        self.get(path)?.json().context("JSON の解析に失敗しました")
+        self.get(path)?.json().context(i18n::pick(
+            "JSON の解析に失敗しました",
+            "Failed to parse JSON",
+        ))
     }
 
     pub fn get_bytes(&self, path: &str) -> Result<Vec<u8>> {
@@ -109,7 +113,7 @@ impl Api {
                         name: c
                             .get("name")
                             .and_then(|n| n.as_str())
-                            .unwrap_or("(無名)")
+                            .unwrap_or_else(|| i18n::pick("(無名)", "(untitled)"))
                             .to_string(),
                         group: group_name.map(str::to_string),
                     });
@@ -263,7 +267,11 @@ impl Api {
         let status = res.status();
         if !status.is_success() {
             let body: String = res.text().unwrap_or_default().chars().take(160).collect();
-            return Err(anyhow!("HTTP {} 削除失敗 {}", status.as_u16(), body.trim()));
+            return Err(anyhow!(if i18n::is_en() {
+                format!("HTTP {} delete failed: {}", status.as_u16(), body.trim())
+            } else {
+                format!("HTTP {} 削除失敗 {}", status.as_u16(), body.trim())
+            }));
         }
         Ok(())
     }

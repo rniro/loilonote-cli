@@ -5,6 +5,8 @@
 > 非公式です。ロイロノートおよび LoiLo 社とは一切関係ありません。
 > 利用は自己責任で、所属組織の規約・ポリシーに従ってください。
 
+[English](README.en.md)
+
 ## できること
 
 | コマンド | 内容 |
@@ -41,6 +43,9 @@
 | `loilonote set <noteId> <courseId> <index> <text...>` | カードの本文を書き換え |
 | `loilonote rename <noteId> <newName...>` | ノート名を変更 |
 | `loilonote delete <noteId>` | ノートを削除（危険） |
+
+`--lang en` または `LOILONOTE_LANG=en` で英語表示になります（`help --lang en`）。
+データ（授業名・ノート名・本文）はサーバーのまま表示します。
 
 `--json` を付けると JSON で出力します（`courses` / `notes` / `read` / `whoami` /
 `unsubmitted` / `assignments` / `materials` / `timeline` / `doc`）。

@@ -26,6 +26,7 @@ mod api;
 mod auth;
 mod browser;
 mod config;
+mod i18n;
 mod note;
 mod png;
 mod timeutil;
@@ -45,13 +46,18 @@ fn main() {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
     if let Err(e) = run() {
-        eprintln!("エラー: {e}");
+        if i18n::is_en() {
+            eprintln!("Error: {e}");
+        } else {
+            eprintln!("エラー: {e}");
+        }
         std::process::exit(1);
     }
 }
 
 fn run() -> Result<()> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    i18n::init(&mut args);
     let as_json = args.iter().any(|a| a == "--json");
     args.retain(|a| a != "--json");
 
@@ -77,7 +83,7 @@ fn run() -> Result<()> {
             let _ = std::fs::remove_dir_all(paths.profile());
             token::clear(&paths);
             let _ = std::fs::remove_file(paths.home.join("cookies.json"));
-            println!("ログイン情報を削除しました。");
+            say!("ログイン情報を削除しました。", "Login data removed.");
         }
         "status" => {
             if !auth::status(&paths)? {
@@ -87,12 +93,14 @@ fn run() -> Result<()> {
         "refresh" => {
             let (tk, method) = auth::refresh_with_method(&paths)?;
             match method {
-                auth::RefreshMethod::Session => println!(
+                auth::RefreshMethod::Session => say!(
                     "✓ セッションCookieから更新しました（{}…・ブラウザ不要）",
+                    "✓ Refreshed from the session cookie ({}..., no browser)",
                     &tk[..tk.len().min(6)]
                 ),
-                auth::RefreshMethod::Browser => println!(
+                auth::RefreshMethod::Browser => say!(
                     "✓ ブラウザで再ログインして更新しました（{}…）",
+                    "✓ Refreshed after signing in with the browser ({}...)",
                     &tk[..tk.len().min(6)]
                 ),
             }
@@ -158,10 +166,11 @@ fn run() -> Result<()> {
                     days = d;
                     i += 1;
                 } else {
-                    return Err(anyhow!(
+                    fail!(
                         "不明な引数: {}（日数 / --days / --limit）",
+                        "Unknown argument: {} (days / --days / --limit)",
                         rest[i]
-                    ));
+                    );
                 }
             }
 
@@ -214,7 +223,10 @@ fn run() -> Result<()> {
                 return Ok(());
             }
             if rows.is_empty() {
-                println!("直近 {days} 日で更新されたノートはありません");
+                say!(
+                    "直近 {days} 日で更新されたノートはありません",
+                    "No notes updated in the last {days} days"
+                );
                 return Ok(());
             }
             for (_, updated_at, course, id, name) in &rows {
@@ -259,7 +271,11 @@ fn run() -> Result<()> {
             let api = Api::new(token::get(&paths, false)?)?;
             let raw = api.download_note_raw(&rest[0])?;
             std::fs::write(&out, &raw)?;
-            println!("保存しました: {out}（{} バイト）", raw.len());
+            say!(
+                "保存しました: {out}（{} バイト）",
+                "Saved: {out} ({} bytes)",
+                raw.len()
+            );
         }
 
         "inspect" => {
@@ -280,7 +296,7 @@ fn run() -> Result<()> {
             for c in &cards {
                 for t in &c.texts {
                     if t.to_lowercase().contains(&kw) {
-                        println!("カード {} [{}]", c.index + 1, c.kind);
+                        say!("カード {} [{}]", "Card {} [{}]", c.index + 1, c.kind);
                         for line in t.split('\n') {
                             println!("  {line}");
                         }
@@ -290,7 +306,7 @@ fn run() -> Result<()> {
                 }
             }
             if hit == 0 {
-                println!("カード本文に該当なし");
+                say!("カード本文に該当なし", "No matching card text");
             }
         }
 
@@ -320,7 +336,7 @@ fn run() -> Result<()> {
                 return Ok(());
             }
             if rows.is_empty() {
-                println!("ファイルを持つカードはありません");
+                say!("ファイルを持つカードはありません", "No cards have files");
             }
             for r in &rows {
                 println!(
@@ -356,7 +372,7 @@ fn run() -> Result<()> {
                         dir = v.to_string();
                         i += 1;
                     } else {
-                        return Err(anyhow!("不明な引数: {}", rest[i]));
+                        fail!("不明な引数: {}", "Unknown argument: {}", rest[i]);
                     }
                 }
                 std::fs::create_dir_all(&dir)?;
@@ -370,10 +386,14 @@ fn run() -> Result<()> {
                     }
                 }
                 if seen.is_empty() {
-                    println!("ファイルを持つカードはありません");
+                    say!("ファイルを持つカードはありません", "No cards have files");
                     return Ok(());
                 }
-                println!("{} 件を {dir} に保存します", seen.len());
+                say!(
+                    "{} 件を {dir} に保存します",
+                    "Saving {} files to {dir}",
+                    seen.len()
+                );
                 for (n, (remote_id, (ext, desc))) in seen.iter().enumerate() {
                     let ext = normalize_ext(ext.as_deref());
                     let base = safe_name(
@@ -388,8 +408,9 @@ fn run() -> Result<()> {
                     }
                     let bytes = api.download_asset(remote_id)?;
                     std::fs::write(&path, &bytes)?;
-                    println!(
+                    say!(
                         "  {}/{} {path}（{} バイト）",
+                        "  {}/{} {path} ({} bytes)",
                         n + 1,
                         seen.len(),
                         bytes.len()
@@ -398,9 +419,13 @@ fn run() -> Result<()> {
                 return Ok(());
             }
 
-            let index: usize = rest[1]
-                .parse()
-                .map_err(|_| anyhow!("index は 0 以上の整数: {}", rest[1]))?;
+            let index: usize = rest[1].parse().map_err(|_| {
+                anyhow!(format!(
+                    "{}{}",
+                    i18n::pick("index は 0 以上の整数: ", "index must be an integer >= 0: "),
+                    rest[1]
+                ))
+            })?;
             let mut out: Option<String> = None;
             let mut i = 2;
             while i < rest.len() {
@@ -411,24 +436,32 @@ fn run() -> Result<()> {
                     out = Some(v.to_string());
                     i += 1;
                 } else {
-                    return Err(anyhow!("不明な引数: {}", rest[i]));
+                    fail!("不明な引数: {}", "Unknown argument: {}", rest[i]);
                 }
             }
 
-            let card = cards
-                .get(index)
-                .ok_or_else(|| anyhow!("カード {index} がありません（全 {} 枚）", cards.len()))?;
-            let asset = card
-                .asset
-                .as_ref()
-                .ok_or_else(|| anyhow!("カード {index} はファイルを持っていません"))?;
+            let card = cards.get(index).ok_or_else(|| {
+                anyhow!(if i18n::is_en() {
+                    format!("Card {index} does not exist ({} cards)", cards.len())
+                } else {
+                    format!("カード {index} がありません（全 {} 枚）", cards.len())
+                })
+            })?;
+            let asset = card.asset.as_ref().ok_or_else(|| {
+                anyhow!(if i18n::is_en() {
+                    format!("Card {index} does not have a file")
+                } else {
+                    format!("カード {index} はファイルを持っていません")
+                })
+            })?;
 
             let ext = normalize_ext(asset.extension.as_deref());
             let path = out.unwrap_or_else(|| format!("{}{ext}", asset.remote_id));
             let bytes = api.download_asset(&asset.remote_id)?;
             std::fs::write(&path, &bytes)?;
-            println!(
+            say!(
                 "保存しました: {path}（{} バイト）{}",
+                "Saved: {path} ({} bytes){}",
                 bytes.len(),
                 asset
                     .description
@@ -445,7 +478,7 @@ fn run() -> Result<()> {
             let api = Api::new(token::get(&paths, false)?)?;
             let note = api.download_note(&rest[0])?;
             let cards = cards_of(&unwrap_body(note.body));
-            println!("index\ttype\tauthor\t内容");
+            say!("index\ttype\tauthor\t内容", "index\ttype\tauthor\tsummary");
             for c in &cards {
                 let mut d = c.detail.clone().unwrap_or_default();
                 if d.is_empty() {
@@ -520,27 +553,38 @@ fn run() -> Result<()> {
                 );
                 return Ok(());
             }
-            println!("ノート {}（version {}）", rest[0], note.version);
-            println!("カード: {} 枚", cards.len());
-            println!(
+            say!(
+                "ノート {}（version {}）",
+                "Note {} (version {})",
+                rest[0],
+                note.version
+            );
+            say!("カード: {} 枚", "Cards: {}", cards.len());
+            say!(
                 "種類  : {}",
+                "Types  : {}",
                 kinds
                     .iter()
                     .map(|(k, v)| format!("{k}={v}"))
                     .collect::<Vec<_>>()
                     .join(", ")
             );
-            println!(
+            say!(
                 "作者  : {}",
+                "Authors: {}",
                 authors
                     .iter()
                     .map(|(k, v)| format!("{k}={v}"))
                     .collect::<Vec<_>>()
                     .join(", ")
             );
-            println!("テキスト: {text_cards} 枚 / {chars} 文字");
-            println!(
+            say!(
+                "テキスト: {text_cards} 枚 / {chars} 文字",
+                "Text   : {text_cards} cards / {chars} chars"
+            );
+            say!(
                 "ファイル: {} 件（{}）",
+                "Files  : {} ({})",
                 assets.len(),
                 exts.iter()
                     .map(|(k, v)| format!("{k}={v}"))
@@ -564,7 +608,7 @@ fn run() -> Result<()> {
                     out = v.to_string();
                     i += 1;
                 } else {
-                    return Err(anyhow!("不明な引数: {}", rest[i]));
+                    fail!("不明な引数: {}", "Unknown argument: {}", rest[i]);
                 }
             }
             let api = Api::new(token::get(&paths, false)?)?;
@@ -572,25 +616,46 @@ fn run() -> Result<()> {
             let cards = cards_of(&unwrap_body(note.body));
 
             let mut md = String::new();
-            md.push_str(&format!("# ノート {}\n\n", rest[0]));
+            if i18n::is_en() {
+                md.push_str(&format!("# Note {}\n\n", rest[0]));
+            } else {
+                md.push_str(&format!("# ノート {}\n\n", rest[0]));
+            }
             for c in &cards {
                 if !md.ends_with("\n\n") {
                     md.push('\n');
                 }
-                md.push_str(&format!("## カード {} [{}]\n\n", c.index + 1, c.kind));
+                if i18n::is_en() {
+                    md.push_str(&format!("## Card {} [{}]\n\n", c.index + 1, c.kind));
+                } else {
+                    md.push_str(&format!("## カード {} [{}]\n\n", c.index + 1, c.kind));
+                }
                 if let Some(a) = &c.author {
-                    md.push_str(&format!("- 作者: {a}\n"));
+                    if i18n::is_en() {
+                        md.push_str(&format!("- Author: {a}\n"));
+                    } else {
+                        md.push_str(&format!("- 作者: {a}\n"));
+                    }
                 }
                 if let Some(d) = &c.detail {
                     md.push_str(&format!("- {d}\n"));
                 }
                 if let Some(a) = &c.asset {
-                    md.push_str(&format!(
-                        "- ファイル: {}（{}、{}）\n",
-                        a.description.as_deref().unwrap_or("(説明なし)"),
-                        normalize_ext(a.extension.as_deref()),
-                        a.remote_id
-                    ));
+                    if i18n::is_en() {
+                        md.push_str(&format!(
+                            "- File: {} ({}; {})\n",
+                            a.description.as_deref().unwrap_or("(no description)"),
+                            normalize_ext(a.extension.as_deref()),
+                            a.remote_id
+                        ));
+                    } else {
+                        md.push_str(&format!(
+                            "- ファイル: {}（{}、{}）\n",
+                            a.description.as_deref().unwrap_or("(説明なし)"),
+                            normalize_ext(a.extension.as_deref()),
+                            a.remote_id
+                        ));
+                    }
                 }
                 if !c.texts.is_empty() {
                     md.push('\n');
@@ -601,8 +666,9 @@ fn run() -> Result<()> {
                 }
             }
             std::fs::write(&out, md.as_bytes())?;
-            println!(
+            say!(
                 "書き出しました: {out}（{} カード / {} バイト）",
+                "Wrote {out} ({} cards / {} bytes)",
                 cards.len(),
                 md.len()
             );
@@ -623,7 +689,11 @@ fn run() -> Result<()> {
                     count = c;
                     i += 1;
                 } else {
-                    return Err(anyhow!("不明な引数: {}（件数 / --days）", rest[i]));
+                    fail!(
+                        "不明な引数: {}（件数 / --days）",
+                        "Unknown argument: {} (count / --days)",
+                        rest[i]
+                    );
                 }
             }
             let cutoff = days.map(|d| timeutil::now_unix() - d as i64 * 86_400);
@@ -777,15 +847,15 @@ fn run() -> Result<()> {
                 return Ok(());
             }
             if rows.is_empty() {
-                println!("未提出はありません");
+                say!("未提出はありません", "Nothing is unsubmitted");
             }
             for (expired, _, course, s) in &rows {
                 println!(
                     "[{}] {}\t#{}\t{}\t{}",
                     if *expired {
-                        "期限切れ"
+                        i18n::pick("期限切れ", "Expired")
                     } else {
-                        "期限内"
+                        i18n::pick("期限内", "Open")
                     },
                     course,
                     s.get("submission_number")
@@ -812,7 +882,11 @@ fn run() -> Result<()> {
                     .unwrap_or(false);
                 println!(
                     "[{}] #{}\t{}\t{}",
-                    if submitted { "提出済" } else { "未提出" },
+                    if submitted {
+                        i18n::pick("提出済", "Submitted")
+                    } else {
+                        i18n::pick("未提出", "Unsubmitted")
+                    },
                     s.get("submission_number")
                         .map(value_text)
                         .unwrap_or_default(),
@@ -831,7 +905,7 @@ fn run() -> Result<()> {
                 return Ok(());
             }
             if tree.is_empty() {
-                println!("資料箱は空です");
+                say!("資料箱は空です", "No materials");
             }
             for node in &tree {
                 print_material(node, 0);
@@ -938,7 +1012,11 @@ fn run() -> Result<()> {
                 .and_then(|v| v.as_array())
                 .map(|v| v.len())
                 .unwrap_or(0);
-            println!("保存しました: {out}（{n} カード / {} バイト）", zip.len());
+            say!(
+                "保存しました: {out}（{n} カード / {} バイト）",
+                "Saved {out} ({n} cards / {} bytes)",
+                zip.len()
+            );
         }
 
         "check" => {
@@ -957,13 +1035,17 @@ fn run() -> Result<()> {
             };
             let issues = note::check_note(&body);
             if issues.is_empty() {
-                println!("OK: 提出できる構造です");
+                say!(
+                    "OK: 提出できる構造です",
+                    "OK: the structure can be submitted"
+                );
             } else {
                 report_issues(&issues);
             }
             let cards = cards_of(&body).len();
-            println!(
+            say!(
                 "カード {cards} 枚 / features: {}",
+                "Cards: {cards} / features: {}",
                 body.get("features")
                     .and_then(|v| v.as_array())
                     .map(|a| a
@@ -1004,8 +1086,9 @@ fn run() -> Result<()> {
 
             let body = note::build_fragment_body(&note.body, Some(&targets));
             let zip = note::build_fragment(&body)?;
-            println!(
+            say!(
                 "提出データ: {} カード / {} バイト（{}）",
+                "Submission data: {} cards / {} bytes (#{})",
                 body.get("frames")
                     .and_then(|v| v.as_array())
                     .map(|v| v.len())
@@ -1015,8 +1098,9 @@ fn run() -> Result<()> {
             );
 
             if !send {
-                println!(
+                say!(
                     "サムネイル対象: {} 枚（index: {}）",
+                    "Thumbnail targets: {} (indexes: {})",
                     targets.len(),
                     targets
                         .iter()
@@ -1025,7 +1109,10 @@ fn run() -> Result<()> {
                         .collect::<Vec<_>>()
                         .join(",")
                 );
-                println!("[ドライラン] 送信していません。実行するには --send を付けてください");
+                say!(
+                    "[ドライラン] 送信していません。実行するには --send を付けてください",
+                    "[dry-run] Nothing was sent. Add --send to submit."
+                );
                 return Ok(());
             }
 
@@ -1041,11 +1128,21 @@ fn run() -> Result<()> {
                     "small": small.get("id").cloned().unwrap_or(small),
                     "medium": medium.get("id").cloned().unwrap_or(medium),
                 }));
-                println!("  サムネイル {}/{}（カード {}）", n + 1, targets.len(), idx);
+                say!(
+                    "  サムネイル {}/{}（カード {}）",
+                    "  Thumbnail {}/{} (card {})",
+                    n + 1,
+                    targets.len(),
+                    idx
+                );
             }
 
             let res = api.submit(&rest[1], &rest[2], zip, &json!(thumbs))?;
-            println!("提出しました: {}", truncate(&res.to_string(), 300));
+            say!(
+                "提出しました: {}",
+                "Submitted: {}",
+                truncate(&res.to_string(), 300)
+            );
         }
 
         "search" => {
@@ -1063,7 +1160,7 @@ fn run() -> Result<()> {
                         println!(
                             "{}\t{}\t{}\t{}",
                             c.name,
-                            n.get("id").and_then(|v| v.as_str()).unwrap_or("-"),
+                            n.get("id").map(value_text).unwrap_or_else(|| "-".into()),
                             n.get("updated_at").and_then(|v| v.as_str()).unwrap_or("-"),
                             name
                         );
@@ -1072,7 +1169,7 @@ fn run() -> Result<()> {
                 }
             }
             if hit == 0 {
-                println!("ノート名に該当なし");
+                say!("ノート名に該当なし", "No matching note names");
             }
         }
 
@@ -1113,8 +1210,13 @@ fn run() -> Result<()> {
                         .or_else(|| Some(v.to_string()))
                 })
                 .unwrap_or_else(|| "?".into());
-            println!("作成しました: id={} name={}", id, name);
-            println!("  読む: loilonote read {}", id);
+            say!(
+                "作成しました: id={} name={}",
+                "Created: id={} name={}",
+                id,
+                name
+            );
+            say!("  読む: loilonote read {}", "  Read: loilonote read {}", id);
         }
 
         "append" => {
@@ -1130,18 +1232,25 @@ fn run() -> Result<()> {
                 let data = body
                     .get_mut("data")
                     .and_then(|d| d.as_object_mut())
-                    .ok_or_else(|| anyhow!("body.data がありません"))?;
+                    .ok_or_else(|| {
+                        anyhow!(i18n::pick("body.data がありません", "body.data is missing"))
+                    })?;
                 let frames = data
                     .entry("frames")
                     .or_insert_with(|| json!([]))
                     .as_array_mut()
-                    .ok_or_else(|| anyhow!("frames が配列ではありません"))?;
+                    .ok_or_else(|| {
+                        anyhow!(i18n::pick(
+                            "frames が配列ではありません",
+                            "frames is not an array"
+                        ))
+                    })?;
                 let index = frames.len();
                 frames.push(note::make_card(&text, "title", author_ref, index));
                 Ok(())
             })?;
-            println!("カードを追加しました: \"{text}\"");
-            println!("  バックアップ: {backup}");
+            say!("カードを追加しました: \"{text}\"", "Card added: \"{text}\"");
+            say!("  バックアップ: {backup}", "  Backup: {backup}");
         }
 
         "set" => {
@@ -1150,9 +1259,13 @@ fn run() -> Result<()> {
                 4,
                 "loilonote set <noteId> <courseId> <index> <text...>",
             )?;
-            let index: usize = rest[2]
-                .parse()
-                .map_err(|_| anyhow!("index は 0 以上の整数: {}", rest[2]))?;
+            let index: usize = rest[2].parse().map_err(|_| {
+                anyhow!(format!(
+                    "{}{}",
+                    i18n::pick("index は 0 以上の整数: ", "index must be an integer >= 0: "),
+                    rest[2]
+                ))
+            })?;
             let api = Api::new(token::get(&paths, false)?)?;
             let note_id = &rest[0];
             let course_id = &rest[1];
@@ -1162,30 +1275,52 @@ fn run() -> Result<()> {
                     .get_mut("data")
                     .and_then(|d| d.get_mut("frames"))
                     .and_then(|f| f.as_array_mut())
-                    .ok_or_else(|| anyhow!("frames がありません"))?;
+                    .ok_or_else(|| {
+                        anyhow!(i18n::pick("frames がありません", "frames is missing"))
+                    })?;
                 let total = frames.len();
-                let f = frames
-                    .get_mut(index)
-                    .ok_or_else(|| anyhow!("カード {index} がありません（全 {total} 枚）"))?;
+                let f = frames.get_mut(index).ok_or_else(|| {
+                    anyhow!(if i18n::is_en() {
+                        format!("Card {index} does not exist ({total} cards)")
+                    } else {
+                        format!("カード {index} がありません（全 {total} 枚）")
+                    })
+                })?;
                 let gadgets = f
                     .as_object_mut()
-                    .ok_or_else(|| anyhow!("カードがオブジェクトではありません"))?
+                    .ok_or_else(|| {
+                        anyhow!(i18n::pick(
+                            "カードがオブジェクトではありません",
+                            "card is not an object"
+                        ))
+                    })?
                     .entry("gadgets")
                     .or_insert_with(|| json!({}));
-                let g = gadgets
-                    .as_object_mut()
-                    .ok_or_else(|| anyhow!("gadgets がオブジェクトではありません"))?;
+                let g = gadgets.as_object_mut().ok_or_else(|| {
+                    anyhow!(i18n::pick(
+                        "gadgets がオブジェクトではありません",
+                        "gadgets is not an object"
+                    ))
+                })?;
                 let title = g
                     .entry("title")
                     .or_insert_with(|| json!({ "attributes": [] }));
                 title
                     .as_object_mut()
-                    .ok_or_else(|| anyhow!("title がオブジェクトではありません"))?
+                    .ok_or_else(|| {
+                        anyhow!(i18n::pick(
+                            "title がオブジェクトではありません",
+                            "title is not an object"
+                        ))
+                    })?
                     .insert("text".into(), json!(text));
                 Ok(())
             })?;
-            println!("カード {index} を書き換えました: \"{text}\"");
-            println!("  バックアップ: {backup}");
+            say!(
+                "カード {index} を書き換えました: \"{text}\"",
+                "Card {index} updated: \"{text}\""
+            );
+            say!("  バックアップ: {backup}", "  Backup: {backup}");
         }
 
         "rename" => {
@@ -1193,18 +1328,21 @@ fn run() -> Result<()> {
             let api = Api::new(token::get(&paths, false)?)?;
             let name = rest[1..].join(" ");
             api.rename(&rest[0], &name)?;
-            println!("名前を変更しました: {name}");
+            say!("名前を変更しました: {name}", "Renamed: {name}");
         }
 
         "delete" => {
             need(rest, 1, "loilonote delete <noteId>")?;
             let api = Api::new(token::get(&paths, false)?)?;
             api.delete(&rest[0])?;
-            println!("削除しました: {}", rest[0]);
+            say!("削除しました: {}", "Deleted: {}", rest[0]);
         }
 
         other => {
-            return Err(anyhow!("不明なコマンド: {other}（--help を参照）"));
+            fail!(
+                "不明なコマンド: {other}（--help を参照）",
+                "Unknown command: {other} (see --help)"
+            );
         }
     }
 
@@ -1213,15 +1351,17 @@ fn run() -> Result<()> {
 
 fn print_cards(body: &serde_json::Value, label: &str, version: &str) {
     let cards = cards_of(body);
-    println!(
+    say!(
         "ノート {}（version {}）— {} カード",
+        "Note {} (version {}) — {} cards",
         label,
         version,
         cards.len()
     );
     for c in &cards {
-        println!(
+        say!(
             "\n──── カード {}/{} [{}]{}",
+            "\n──── Card {}/{} [{}]{}",
             c.index + 1,
             cards.len(),
             c.kind,
@@ -1234,8 +1374,9 @@ fn print_cards(body: &serde_json::Value, label: &str, version: &str) {
             println!("  → {d}");
         }
         if c.texts.is_empty() && c.detail.is_none() {
-            println!(
+            say!(
                 "  (テキストなし){}",
+                "  (no text){}",
                 if c.other_gadgets.is_empty() {
                     String::new()
                 } else {
@@ -1293,7 +1434,7 @@ fn inspect_note(id: &str, bytes: usize, note: &note::Note) {
         }
     }
 
-    println!("ノート {id}（{} バイト）", bytes);
+    say!("ノート {id}（{} バイト）", "Note {id} ({} bytes)", bytes);
     println!("version: {}", note.version);
     println!(
         "header : {}",
@@ -1304,7 +1445,7 @@ fn inspect_note(id: &str, bytes: usize, note: &note::Note) {
                     .map(|o| o.keys().cloned().collect::<Vec<_>>().join(", "))
                     .unwrap_or_else(|| "-".into())
             })
-            .unwrap_or_else(|| "(なし)".into())
+            .unwrap_or_else(|| i18n::pick("(なし)", "(none)").into())
     );
     println!(
         "body   : format={} version={}",
@@ -1312,7 +1453,7 @@ fn inspect_note(id: &str, bytes: usize, note: &note::Note) {
         body.get("version").and_then(|v| v.as_str()).unwrap_or("-")
     );
     println!("features: [{features}]");
-    println!("frames : {} 枚", frames.len());
+    say!("frames : {} 枚", "frames : {}", frames.len());
     if !types.is_empty() {
         println!(
             "types  : {}",
@@ -1357,14 +1498,18 @@ fn print_material(node: &api::MaterialNode, depth: usize) {
     println!(
         "{}- {} ({})",
         indent,
-        node.name.as_deref().unwrap_or("(無名)"),
+        node.name
+            .as_deref()
+            .unwrap_or_else(|| i18n::pick("(無名)", "(untitled)")),
         node.id
     );
     for d in &node.documents {
         println!(
             "{}  - {} [{}] {}",
             indent,
-            d.get("name").and_then(|v| v.as_str()).unwrap_or("(無名)"),
+            d.get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or_else(|| i18n::pick("(無名)", "(untitled)")),
             d.get("extension").and_then(|v| v.as_str()).unwrap_or("?"),
             d.get("id").map(value_text).unwrap_or_default()
         );
@@ -1398,8 +1543,13 @@ fn value_text(v: &serde_json::Value) -> String {
 }
 
 fn parse_num<T: std::str::FromStr>(s: &str, flag: &str) -> Result<T> {
-    s.parse()
-        .map_err(|_| anyhow!("{flag} は数値で指定してください: {s}"))
+    s.parse().map_err(|_| {
+        anyhow!(if i18n::is_en() {
+            format!("{flag} must be a number: {s}")
+        } else {
+            format!("{flag} は数値で指定してください: {s}")
+        })
+    })
 }
 
 /// `--days N` / `--limit N` を読む（順不同）
@@ -1421,7 +1571,11 @@ fn parse_days_limit(args: &[String]) -> Result<(Option<u32>, Option<usize>)> {
             limit = Some(parse_num(v, "--limit")?);
             i += 1;
         } else {
-            return Err(anyhow!("不明な引数: {}（--days / --limit）", args[i]));
+            fail!(
+                "不明な引数: {}（--days / --limit）",
+                "Unknown argument: {} (--days / --limit)",
+                args[i]
+            );
         }
     }
     Ok((days, limit))
@@ -1516,7 +1670,10 @@ fn parse_fragment_flags(
             send = true;
             i += 1;
         } else {
-            return Err(anyhow!("不明な引数: {a}（--out / --cards / --send のみ）"));
+            fail!(
+                "不明な引数: {a}（--out / --cards / --send のみ）",
+                "Unknown argument: {a} (only --out / --cards / --send)"
+            );
         }
     }
     Ok((out, keep, send))
@@ -1529,13 +1686,22 @@ fn parse_indexes(s: &str) -> Result<Vec<usize>> {
         if t.is_empty() {
             continue;
         }
-        v.push(
-            t.parse()
-                .map_err(|_| anyhow!("カード番号は 0 以上の整数: {t}"))?,
-        );
+        v.push(t.parse().map_err(|_| {
+            anyhow!(format!(
+                "{}{}",
+                i18n::pick(
+                    "カード番号は 0 以上の整数: ",
+                    "Card index must be an integer >= 0: "
+                ),
+                t
+            ))
+        })?);
     }
     if v.is_empty() {
-        return Err(anyhow!("--cards にカード番号がありません"));
+        return Err(anyhow!(i18n::pick(
+            "--cards にカード番号がありません",
+            "--cards has no card numbers"
+        )));
     }
     v.sort_unstable();
     v.dedup();
@@ -1551,74 +1717,146 @@ fn report_issues(issues: &[String]) {
 fn whoami(paths: &Paths, api: &Api) -> Result<Me> {
     let cookies = auth::cookies_for_api(paths)?;
     api.whoami(&cookies)?.ok_or_else(|| {
-        anyhow!("自分の情報が取得できません（`loilonote login` でログインし直してください）")
+        anyhow!(i18n::pick(
+            "自分の情報が取得できません（`loilonote login` でログインし直してください）",
+            "Could not fetch your account (run `loilonote login` again)"
+        ))
     })
 }
 
 fn need(args: &[String], n: usize, usage: &str) -> Result<()> {
     if args.len() < n {
-        return Err(anyhow!("引数が足りません。\n  {usage}"));
+        fail!(
+            "引数が足りません。\n  {usage}",
+            "Not enough arguments.\n  {usage}"
+        );
     }
     Ok(())
 }
 
 fn print_help() {
+    if i18n::is_en() {
+        print_help_en();
+        return;
+    }
     println!(
         "loilonote — ロイロノート 非公式 CLI
 
 読み取り:
-  loilonote courses [--json]                 授業一覧
-  loilonote notes <courseId> [--days N] [--limit N] [--json]  ノート一覧
-  loilonote read <noteId> [--json]           カード本文
-  loilonote search <keyword>                 ノート名を検索
-  loilonote whoami [--json]                  自分の情報
+  loilonote courses [--json]                 Courses
+  loilonote notes <courseId> [--days N] [--limit N] [--json]  Notes
+  loilonote read <noteId> [--json]           Card text
+  loilonote search <keyword>                 Search note names
+  loilonote whoami [--json]                  Your account
 
 提出物・資料・タイムライン:
-  loilonote unsubmitted [--json]             全授業の未提出
-  loilonote recent [days] [--limit N]        全授業の直近ノート（既定7日）
-  loilonote assignments <courseId> [--json]  提出物の一覧
-  loilonote materials <courseId> [--json]    資料箱（再帰）
-  loilonote timeline <courseId> [count]      タイムライン
-  loilonote doc <documentId> [--json]        資料を読む（.lnfragment）
+  loilonote unsubmitted [--json]             All unsubmitted assignments
+  loilonote recent [days] [--limit N]        Recent notes across courses (default 7 days)
+  loilonote assignments <courseId> [--json]  Assignments
+  loilonote materials <courseId> [--json]    Materials (recursive)
+  loilonote timeline <courseId> [count]      Timeline
+  loilonote doc <documentId> [--json]        Read a document (.lnfragment)
 
 提出用:
-  loilonote fragment <noteId|file> [--out f] [--cards 0,1]  .lnfragment を作る
-  loilonote check <noteId|file>                          提出できる構造か確認
-  loilonote submit <noteId> <courseId> <n> [--cards ..]  提出（既定はドライラン、--send で送信）
+  loilonote fragment <noteId|file> [--out f] [--cards 0,1]  Build .lnfragment
+  loilonote check <noteId|file>                            Validate for submission
+  loilonote submit <noteId> <courseId> <n> [--cards ..]    Submit (dry-run unless --send)
 
 ノートの構造を調べる:
-  loilonote body <noteId>                    ノートの body を JSON で表示
-  loilonote inspect <noteId>                 構造の要約（型・gadget・tree）
-  loilonote dump <noteId> [--out file]       .lnnote を保存
-  loilonote open <file> [--inspect]          ローカルの .lnnote / .lnfragment を表示
-  loilonote find <noteId> <keyword>          カード本文を検索
-  loilonote assets <noteId> [--json]         カード内のファイル一覧
-  loilonote asset <noteId> <index> [--out f] ファイルを保存（index は 0 始まり）
-  loilonote asset <noteId> --all [--out-dir d] 全ファイルを保存
-  loilonote outline <noteId> [--text]        カード一覧（index / 種類 / 内容）
-  loilonote stats <noteId> [--json]          枚数・作者・文字数・ファイル数
-  loilonote export <noteId> [--out f.md]     Markdown に書き出す
-  loilonote feed [count] [--days N] [--json] 全授業のタイムラインをまとめる
+  loilonote body <noteId>                    Print note body JSON
+  loilonote inspect <noteId>                 Structure summary (types/gadgets/tree)
+  loilonote dump <noteId> [--out file]       Save .lnnote
+  loilonote open <file> [--inspect]          Open a local .lnnote / .lnfragment
+  loilonote find <noteId> <keyword>          Search card text
+  loilonote assets <noteId> [--json]         Files inside cards
+  loilonote asset <noteId> <index> [--out f] Save one file (0-based index)
+  loilonote asset <noteId> --all [--out-dir d]  Save all files
+  loilonote outline <noteId> [--text]        Card list (index/type/summary)
+  loilonote stats <noteId> [--json]          Counts, authors, characters, files
+  loilonote export <noteId> [--out f.md]     Export to Markdown
+  loilonote feed [count] [--days N] [--json] Merged timeline across courses
 
 書き込み:
-  loilonote new <courseId> <name> [text...]           新規ノート
-  loilonote append <noteId> <courseId> <text...>      カードを追加
-  loilonote set <noteId> <courseId> <index> <text...> カードを書き換え
-  loilonote rename <noteId> <newName...>              名前変更
-  loilonote delete <noteId>                           削除（危険）
+  loilonote new <courseId> <name> [text...]           Create a note
+  loilonote append <noteId> <courseId> <text...>      Append a card
+  loilonote set <noteId> <courseId> <index> <text...> Rewrite a card
+  loilonote rename <noteId> <newName...>              Rename a note
+  loilonote delete <noteId>                           Delete (dangerous)
 
 認証:
-  loilonote login      ブラウザでログイン
-  loilonote status     セッション / token / API を確認
-  loilonote refresh    トークン更新（Cookie があればブラウザ不要）
-  loilonote logout     ログイン情報を削除
+  loilonote login      Sign in with a browser
+  loilonote status     Session / token / API checks
+  loilonote refresh    Refresh token (no browser if cookie is valid)
+  loilonote logout     Remove login data
 
 環境変数:
-  LOILONOTE_HOME     保存先（既定 ~/.loilonote）
-  LOILONOTE_BROWSER  Chromium の実行ファイル
-  LOILONOTE_PROFILE  ブラウザプロファイル
+  LOILONOTE_HOME      Data directory (default ~/.loilonote)
+  LOILONOTE_BROWSER   Chromium executable
+  LOILONOTE_PROFILE   Browser profile
+  LOILONOTE_LANG      ja / en (or use --lang en)
 
 書き込み時は ~/.loilonote/backups/ に元データを保存します。"
+    );
+}
+
+fn print_help_en() {
+    println!(
+        "loilonote — unofficial LoiLoNote CLI
+
+Read:
+  loilonote courses [--json]                 List courses
+  loilonote notes <courseId> [--days N] [--limit N] [--json]  List notes
+  loilonote read <noteId> [--json]           Show card text
+  loilonote search <keyword>                 Search note names
+  loilonote whoami [--json]                  Show your account
+
+Assignments, materials, timeline:
+  loilonote unsubmitted [--json]             All unsubmitted assignments
+  loilonote recent [days] [--limit N]        Recent notes across courses (default 7 days)
+  loilonote assignments <courseId> [--json]  List assignments
+  loilonote materials <courseId> [--json]    Materials tree (recursive)
+  loilonote timeline <courseId> [count]      Timeline
+  loilonote doc <documentId> [--json]        Read a document (.lnfragment)
+
+Submission:
+  loilonote fragment <noteId|file> [--out f] [--cards 0,1]  Build .lnfragment
+  loilonote check <noteId|file>                            Validate the structure
+  loilonote submit <noteId> <courseId> <n> [--cards ..]    Submit (dry-run unless --send)
+
+Inspect notes:
+  loilonote body <noteId>                    Print the note body as JSON
+  loilonote inspect <noteId>                 Structure summary (types/gadgets/tree)
+  loilonote dump <noteId> [--out file]       Save .lnnote
+  loilonote open <file> [--inspect]          Open a local .lnnote / .lnfragment
+  loilonote find <noteId> <keyword>          Search card text
+  loilonote assets <noteId> [--json]         List files inside cards
+  loilonote asset <noteId> <index> [--out f] Save one file (0-based index)
+  loilonote asset <noteId> --all [--out-dir d]  Save all files
+  loilonote outline <noteId> [--text]        Card list (index/type/summary)
+  loilonote stats <noteId> [--json]          Counts, authors, characters, files
+  loilonote export <noteId> [--out f.md]     Export to Markdown
+  loilonote feed [count] [--days N] [--json] Merged timeline across courses
+
+Write:
+  loilonote new <courseId> <name> [text...]           Create a note
+  loilonote append <noteId> <courseId> <text...>      Append a card
+  loilonote set <noteId> <courseId> <index> <text...> Rewrite a card
+  loilonote rename <noteId> <newName...>              Rename a note
+  loilonote delete <noteId>                           Delete (dangerous)
+
+Auth:
+  loilonote login      Sign in with a browser
+  loilonote status     Session / token / API checks
+  loilonote refresh    Refresh the token (no browser if the cookie is valid)
+  loilonote logout     Remove saved login data
+
+Environment:
+  LOILONOTE_HOME      Data directory (default: ~/.loilonote)
+  LOILONOTE_BROWSER   Chromium executable
+  LOILONOTE_PROFILE   Browser profile
+  LOILONOTE_LANG      ja / en (or use --lang en)
+
+Writes back up the original .lnnote under ~/.loilonote/backups/."
     );
 }
 

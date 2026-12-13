@@ -20,7 +20,8 @@ impl Paths {
                 home: PathBuf::from(h),
             });
         }
-        let home = std::env::var("HOME").map_err(|_| anyhow!("HOME が未設定です"))?;
+        let home = std::env::var("HOME")
+            .map_err(|_| anyhow!(crate::i18n::pick("HOME が未設定です", "HOME is not set")))?;
         Ok(Self {
             home: PathBuf::from(home).join(".loilonote"),
         })
