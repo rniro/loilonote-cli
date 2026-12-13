@@ -86,8 +86,8 @@ Set `LOILONOTE_BROWSER` to use another Chromium-based executable.
 ## Install with npm
 
 ```sh
-npm install -g loilonote
-npx loilonote help
+npm install -g loilonote-cli
+npx loilonote-cli help
 ```
 
 Prebuilt binaries for macOS (arm64/x64), Linux (x64/arm64) and Windows (x64)

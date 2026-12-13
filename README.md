@@ -120,8 +120,8 @@ npx playwright-core install chromium
 ## npm でインストール
 
 ```sh
-npm install -g loilonote
-npx loilonote help
+npm install -g loilonote-cli
+npx loilonote-cli help
 ```
 
 macOS（arm64 / x64）、Linux（x64 / arm64）、Windows（x64）のビルド済み

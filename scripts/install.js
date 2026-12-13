@@ -144,7 +144,7 @@ async function main() {
 main().catch((err) => {
   console.error(`loilonote: failed to install the binary: ${err.message}`);
   console.error("");
-  console.error("You can retry with: npm rebuild loilonote");
-  console.error("Or skip the download: LOILONOTE_SKIP_DOWNLOAD=1 npm install -g loilonote");
+  console.error("You can retry with: npm rebuild loilonote-cli");
+  console.error("Or skip the download: LOILONOTE_SKIP_DOWNLOAD=1 npm install -g loilonote-cli");
   process.exit(1);
 });

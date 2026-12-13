@@ -42,8 +42,8 @@ npm publish --access public
 ## 4. 公開後の確認
 
 ```sh
-npm view loilonote version
-npm install -g loilonote
+npm view loilonote-cli version
+npm install -g loilonote-cli
 loilonote help --lang en
 ```
 
