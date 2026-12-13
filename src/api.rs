@@ -301,6 +301,128 @@ impl Api {
                 .map(str::to_string),
         }))
     }
+
+    // ---------------- 提出物 ----------------
+
+    /// `/api/courses/{id}/submissions/v2` の `submissions`
+    pub fn list_submissions(&self, course_id: &str) -> Result<Vec<Value>> {
+        let d = self.get_json(&format!(
+            "/api/courses/{course_id}/submissions/v2?limit=100"
+        ))?;
+        Ok(d.get("submissions")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    // ---------------- 授業の詳細（資料箱） ----------------
+
+    pub fn course_detail(&self, course_id: &str) -> Result<Value> {
+        let d = self.get_json(&format!("/api/courses/{course_id}"))?;
+        Ok(d.get("course").cloned().unwrap_or(d))
+    }
+
+    pub fn document_contents(&self, group_id: &str) -> Result<Value> {
+        self.get_json(&format!("/api/document_groups/{group_id}/contents"))
+    }
+
+    /// 資料箱を再帰的にたどる（最大 4 階層）
+    pub fn materials_tree(&self, course_id: &str) -> Result<Vec<MaterialNode>> {
+        let course = self.course_detail(course_id)?;
+        let dg = course
+            .get("document_groups")
+            .cloned()
+            .unwrap_or(Value::Null);
+
+        let mut roots: Vec<String> = Vec::new();
+        let has_common = dg
+            .get("common_group_has_contents")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        if has_common {
+            if let Some(id) = dg.get("common_group_id").and_then(|v| v.as_str()) {
+                roots.push(id.to_string());
+            }
+        }
+        if let Some(arr) = dg.get("class_group_ids").and_then(|v| v.as_array()) {
+            for g in arr {
+                if let Some(id) = g.get("id").and_then(|v| v.as_str()) {
+                    roots.push(id.to_string());
+                }
+            }
+        }
+
+        let mut out = Vec::new();
+        for r in roots {
+            if let Some(node) = self.walk_material(&r, 0)? {
+                out.push(node);
+            }
+        }
+        Ok(out)
+    }
+
+    fn walk_material(&self, group_id: &str, depth: usize) -> Result<Option<MaterialNode>> {
+        if depth > 4 {
+            return Ok(None);
+        }
+        let cont = match self.document_contents(group_id) {
+            Ok(c) => c,
+            Err(_) => return Ok(None),
+        };
+        let documents = cont
+            .get("documents")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+
+        let mut children = Vec::new();
+        if let Some(subs) = cont.get("subfolders").and_then(|v| v.as_array()) {
+            for s in subs {
+                if let Some(id) = s.get("id").and_then(|v| v.as_str()) {
+                    if let Some(node) = self.walk_material(id, depth + 1)? {
+                        children.push(node);
+                    }
+                }
+            }
+        }
+
+        Ok(Some(MaterialNode {
+            id: group_id.to_string(),
+            name: cont
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            documents,
+            children,
+        }))
+    }
+
+    // ---------------- タイムライン ----------------
+
+    pub fn timeline(&self, course_id: &str, count: u32) -> Result<Vec<Value>> {
+        let d = self.get_json(&format!(
+            "/api/courses/{course_id}/timeline_entries?count={count}"
+        ))?;
+        Ok(d.get("entries")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    // ---------------- 資料（.lnfragment） ----------------
+
+    pub fn download_document(&self, doc_id: &str) -> Result<Vec<u8>> {
+        self.get_bytes(&format!("/api/documents/{doc_id}"))
+    }
+}
+
+/// 資料箱のノード
+#[derive(Debug, Clone)]
+pub struct MaterialNode {
+    pub id: String,
+    pub name: Option<String>,
+    pub documents: Vec<Value>,
+    pub children: Vec<MaterialNode>,
 }
 
 fn backup_note(paths: &Paths, note_id: &str, bytes: &[u8]) -> Result<String> {

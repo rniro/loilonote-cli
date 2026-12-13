@@ -27,6 +27,7 @@ mod auth;
 mod browser;
 mod config;
 mod note;
+mod timeutil;
 mod token;
 
 use anyhow::{anyhow, Result};
@@ -130,40 +131,263 @@ fn run() -> Result<()> {
                 );
                 return Ok(());
             }
-            let cards = cards_of(&note.body);
-            println!(
-                "ノート {}（format {}）— {} カード",
-                rest[0],
-                note.version,
-                cards.len()
-            );
-            for c in &cards {
-                println!(
-                    "\n──── カード {}/{} [{}]{}",
-                    c.index + 1,
-                    cards.len(),
-                    c.kind,
-                    c.author
-                        .as_ref()
-                        .map(|a| format!(" by {a}"))
-                        .unwrap_or_default()
-                );
-                if c.texts.is_empty() {
-                    println!(
-                        "  (テキストなし){}",
-                        if c.other_gadgets.is_empty() {
-                            String::new()
-                        } else {
-                            format!(" gadget: {}", c.other_gadgets.join(", "))
-                        }
-                    );
+            print_cards(&note.body, &rest[0], &note.version);
+        }
+
+        // ノートの中身をそのまま調べる
+        "body" => {
+            need(rest, 1, "loilonote body <noteId>")?;
+            let api = Api::new(token::get(&paths, false)?)?;
+            let note = api.download_note(&rest[0])?;
+            println!("{}", serde_json::to_string_pretty(&note.body)?);
+        }
+
+        "dump" => {
+            need(rest, 1, "loilonote dump <noteId> [--out file.lnnote]")?;
+            let mut out = format!("{}.lnnote", rest[0]);
+            let mut i = 1;
+            while i < rest.len() {
+                if rest[i] == "--out" && i + 1 < rest.len() {
+                    out = rest[i + 1].clone();
+                    i += 2;
+                } else {
+                    i += 1;
                 }
+            }
+            let api = Api::new(token::get(&paths, false)?)?;
+            let raw = api.download_note_raw(&rest[0])?;
+            std::fs::write(&out, &raw)?;
+            println!("保存しました: {out}（{} バイト）", raw.len());
+        }
+
+        "inspect" => {
+            need(rest, 1, "loilonote inspect <noteId>")?;
+            let api = Api::new(token::get(&paths, false)?)?;
+            let raw = api.download_note_raw(&rest[0])?;
+            let parsed = note::parse_note(&raw)?;
+            inspect_note(&rest[0], raw.len(), &parsed);
+        }
+
+        "find" => {
+            need(rest, 2, "loilonote find <noteId> <keyword>")?;
+            let api = Api::new(token::get(&paths, false)?)?;
+            let note = api.download_note(&rest[0])?;
+            let kw = rest[1..].join(" ").to_lowercase();
+            let cards = cards_of(&note.body);
+            let mut hit = 0;
+            for c in &cards {
                 for t in &c.texts {
-                    for line in t.split('\n') {
-                        println!("  {line}");
+                    if t.to_lowercase().contains(&kw) {
+                        println!("カード {} [{}]", c.index + 1, c.kind);
+                        for line in t.split('\n') {
+                            println!("  {line}");
+                        }
+                        hit += 1;
+                        break;
                     }
                 }
             }
+            if hit == 0 {
+                println!("カード本文に該当なし");
+            }
+        }
+
+        "open" => {
+            need(rest, 1, "loilonote open <file.lnnote>")?;
+            let raw = std::fs::read(&rest[0])?;
+            let parsed = note::parse_note(&raw)?;
+            print_cards(&parsed.body, &rest[0], &parsed.version);
+        }
+
+        // 提出物・資料・タイムライン
+        "unsubmitted" => {
+            let api = Api::new(token::get(&paths, false)?)?;
+            let now = timeutil::now_unix();
+            let mut rows: Vec<(bool, i64, String, serde_json::Value)> = Vec::new();
+            for c in api.list_courses()? {
+                let Ok(list) = api.list_submissions(&c.id) else {
+                    continue;
+                };
+                for s in list {
+                    if s.get("submitted")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false)
+                    {
+                        continue;
+                    }
+                    let expiry = s.get("expiry").and_then(|v| v.as_str()).unwrap_or("");
+                    let ts = timeutil::parse_rfc3339(expiry);
+                    let expired = ts.map(|t| t < now).unwrap_or(false);
+                    rows.push((
+                        expired,
+                        ts.unwrap_or(if expired { 0 } else { i64::MAX }),
+                        c.name.clone(),
+                        s,
+                    ));
+                }
+            }
+            rows.sort_by(|a, b| {
+                if a.0 != b.0 {
+                    a.0.cmp(&b.0) // 期限内 → 期限切れ
+                } else if a.0 {
+                    b.1.cmp(&a.1) // 期限切れは新しい順
+                } else {
+                    a.1.cmp(&b.1) // 期限内は締切が近い順
+                }
+            });
+
+            if as_json {
+                let arr: Vec<_> = rows
+                    .iter()
+                    .map(|(expired, _, course, s)| {
+                        json!({
+                            "courseName": course,
+                            "number": s.get("submission_number"),
+                            "message": s.get("message"),
+                            "expiry": s.get("expiry"),
+                            "expired": expired,
+                        })
+                    })
+                    .collect();
+                println!("{}", serde_json::to_string_pretty(&arr)?);
+                return Ok(());
+            }
+            if rows.is_empty() {
+                println!("未提出はありません");
+            }
+            for (expired, _, course, s) in &rows {
+                println!(
+                    "[{}] {}\t#{}\t{}\t{}",
+                    if *expired {
+                        "期限切れ"
+                    } else {
+                        "期限内"
+                    },
+                    course,
+                    s.get("submission_number")
+                        .map(value_text)
+                        .unwrap_or_default(),
+                    s.get("expiry").and_then(|v| v.as_str()).unwrap_or("-"),
+                    s.get("message").and_then(|v| v.as_str()).unwrap_or("")
+                );
+            }
+        }
+
+        "assignments" => {
+            need(rest, 1, "loilonote assignments <courseId>")?;
+            let api = Api::new(token::get(&paths, false)?)?;
+            let list = api.list_submissions(&rest[0])?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&list)?);
+                return Ok(());
+            }
+            for s in &list {
+                let submitted = s
+                    .get("submitted")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                println!(
+                    "[{}] #{}\t{}\t{}",
+                    if submitted { "提出済" } else { "未提出" },
+                    s.get("submission_number")
+                        .map(value_text)
+                        .unwrap_or_default(),
+                    s.get("expiry").and_then(|v| v.as_str()).unwrap_or("-"),
+                    s.get("message").and_then(|v| v.as_str()).unwrap_or("")
+                );
+            }
+        }
+
+        "materials" => {
+            need(rest, 1, "loilonote materials <courseId>")?;
+            let api = Api::new(token::get(&paths, false)?)?;
+            let tree = api.materials_tree(&rest[0])?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&tree_json(&tree))?);
+                return Ok(());
+            }
+            if tree.is_empty() {
+                println!("資料箱は空です");
+            }
+            for node in &tree {
+                print_material(node, 0);
+            }
+        }
+
+        "timeline" => {
+            need(rest, 1, "loilonote timeline <courseId> [count]")?;
+            let count: u32 = rest.get(1).and_then(|v| v.parse().ok()).unwrap_or(100);
+            let api = Api::new(token::get(&paths, false)?)?;
+            let list = api.timeline(&rest[0], count)?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&list)?);
+                return Ok(());
+            }
+            for e in &list {
+                let kind = e.get("type").and_then(|v| v.as_str()).unwrap_or("?");
+                let p = e.get(kind).unwrap_or(&serde_json::Value::Null);
+                let author = p
+                    .get("author")
+                    .and_then(|a| a.get("display_name"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let message = p
+                    .get("message")
+                    .or_else(|| p.get("submission_message"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let number = p
+                    .get("submission_number")
+                    .map(value_text)
+                    .unwrap_or_default();
+                let doc = p
+                    .get("document")
+                    .and_then(|d| d.get("id"))
+                    .map(value_text)
+                    .unwrap_or_default();
+                println!(
+                    "{}\t{}\t{}\t{}\t{}\t{}",
+                    e.get("timestamp").and_then(|v| v.as_str()).unwrap_or("-"),
+                    kind,
+                    author,
+                    if number.is_empty() {
+                        String::new()
+                    } else {
+                        format!("#{number}")
+                    },
+                    if doc.is_empty() {
+                        String::new()
+                    } else {
+                        format!("doc:{doc}")
+                    },
+                    truncate(message, 60)
+                );
+            }
+        }
+
+        "doc" => {
+            need(rest, 1, "loilonote doc <documentId>")?;
+            let api = Api::new(token::get(&paths, false)?)?;
+            let raw = api.download_document(&rest[0])?;
+            let parsed = note::parse_note(&raw)?;
+            let body = parsed
+                .body
+                .get("entire_body")
+                .cloned()
+                .unwrap_or(parsed.body);
+            if as_json {
+                let note = note::Note {
+                    version: parsed.version.clone(),
+                    header: parsed.header.clone(),
+                    body: body.clone(),
+                };
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&api::note_json(&note, &rest[0]))?
+                );
+                return Ok(());
+            }
+            print_cards(&body, &rest[0], &parsed.version);
         }
 
         "search" => {
@@ -329,6 +553,192 @@ fn run() -> Result<()> {
     Ok(())
 }
 
+fn print_cards(body: &serde_json::Value, label: &str, version: &str) {
+    let cards = cards_of(body);
+    println!(
+        "ノート {}（format {}）— {} カード",
+        label,
+        version,
+        cards.len()
+    );
+    for c in &cards {
+        println!(
+            "\n──── カード {}/{} [{}]{}",
+            c.index + 1,
+            cards.len(),
+            c.kind,
+            c.author
+                .as_ref()
+                .map(|a| format!(" by {a}"))
+                .unwrap_or_default()
+        );
+        if c.texts.is_empty() {
+            println!(
+                "  (テキストなし){}",
+                if c.other_gadgets.is_empty() {
+                    String::new()
+                } else {
+                    format!(" gadget: {}", c.other_gadgets.join(", "))
+                }
+            );
+        }
+        for t in &c.texts {
+            for line in t.split('\n') {
+                println!("  {line}");
+            }
+        }
+    }
+}
+
+fn inspect_note(id: &str, bytes: usize, note: &note::Note) {
+    let body = &note.body;
+    let frames = body
+        .pointer("/data/frames")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let connections = body
+        .pointer("/data/connections")
+        .and_then(|v| v.as_array())
+        .map(|v| v.len())
+        .unwrap_or(0);
+    let tree = body.pointer("/data/tree_states").and_then(|v| v.as_array());
+    let features = body
+        .get("features")
+        .and_then(|v| v.as_array())
+        .map(|v| {
+            v.iter()
+                .filter_map(|x| x.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_default();
+
+    let mut types: std::collections::BTreeMap<&str, usize> = Default::default();
+    let mut gadgets: std::collections::BTreeMap<&str, usize> = Default::default();
+    for f in &frames {
+        if let Some(t) = f.get("type").and_then(|v| v.as_str()) {
+            *types.entry(t).or_default() += 1;
+        }
+        if let Some(g) = f.get("gadgets").and_then(|v| v.as_object()) {
+            for k in g.keys() {
+                *gadgets.entry(k.as_str()).or_default() += 1;
+            }
+        }
+    }
+
+    println!("ノート {id}（{} バイト）", bytes);
+    println!("version: {}", note.version);
+    println!(
+        "header : {}",
+        note.header
+            .as_ref()
+            .map(|h| {
+                h.as_object()
+                    .map(|o| o.keys().cloned().collect::<Vec<_>>().join(", "))
+                    .unwrap_or_else(|| "-".into())
+            })
+            .unwrap_or_else(|| "(なし)".into())
+    );
+    println!(
+        "body   : format={} version={}",
+        body.get("format").and_then(|v| v.as_str()).unwrap_or("-"),
+        body.get("version").and_then(|v| v.as_str()).unwrap_or("-")
+    );
+    println!("features: [{features}]");
+    println!("frames : {} 枚", frames.len());
+    if !types.is_empty() {
+        println!(
+            "types  : {}",
+            types
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    if !gadgets.is_empty() {
+        println!(
+            "gadgets: {}",
+            gadgets
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    println!("tree   : {}", tree.map(|v| v.len()).unwrap_or(0));
+    println!("connect: {connections}");
+    if let Some(tree) = tree {
+        for root in tree {
+            print_tree(root, 0);
+        }
+    }
+}
+
+fn print_tree(node: &serde_json::Value, depth: usize) {
+    let id = node.get("id").and_then(|v| v.as_str()).unwrap_or("-");
+    println!("{}{}", "  ".repeat(depth), id);
+    if let Some(children) = node.get("children").and_then(|v| v.as_array()) {
+        for c in children {
+            print_tree(c, depth + 1);
+        }
+    }
+}
+
+fn print_material(node: &api::MaterialNode, depth: usize) {
+    let indent = "  ".repeat(depth);
+    println!(
+        "{}- {} ({})",
+        indent,
+        node.name.as_deref().unwrap_or("(無名)"),
+        node.id
+    );
+    for d in &node.documents {
+        println!(
+            "{}  - {} [{}] {}",
+            indent,
+            d.get("name").and_then(|v| v.as_str()).unwrap_or("(無名)"),
+            d.get("extension").and_then(|v| v.as_str()).unwrap_or("?"),
+            d.get("id").map(value_text).unwrap_or_default()
+        );
+    }
+    for c in &node.children {
+        print_material(c, depth + 1);
+    }
+}
+
+fn tree_json(nodes: &[api::MaterialNode]) -> serde_json::Value {
+    serde_json::Value::Array(
+        nodes
+            .iter()
+            .map(|n| {
+                json!({
+                    "id": n.id,
+                    "name": n.name,
+                    "documents": n.documents,
+                    "children": tree_json(&n.children),
+                })
+            })
+            .collect(),
+    )
+}
+
+fn value_text(v: &serde_json::Value) -> String {
+    match v {
+        serde_json::Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+fn truncate(s: &str, max: usize) -> String {
+    let mut out: String = s.chars().take(max).collect();
+    if s.chars().count() > max {
+        out.push('…');
+    }
+    out.replace('\n', " ")
+}
+
 fn whoami(paths: &Paths, api: &Api) -> Result<Me> {
     let cookies = auth::cookies_for_api(paths)?;
     api.whoami(&cookies)?.ok_or_else(|| {
@@ -353,6 +763,20 @@ fn print_help() {
   loilonote read <noteId> [--json]           カード本文
   loilonote search <keyword>                 ノート名を検索
   loilonote whoami [--json]                  自分の情報
+
+提出物・資料・タイムライン:
+  loilonote unsubmitted [--json]             全授業の未提出
+  loilonote assignments <courseId> [--json]  提出物の一覧
+  loilonote materials <courseId> [--json]    資料箱（再帰）
+  loilonote timeline <courseId> [count]      タイムライン
+  loilonote doc <documentId> [--json]        資料を読む（.lnfragment）
+
+ノートの構造を調べる:
+  loilonote body <noteId>                    ノートの body を JSON で表示
+  loilonote inspect <noteId>                 構造の要約（型・gadget・tree）
+  loilonote dump <noteId> [--out file]       .lnnote を保存
+  loilonote open <file>                      ローカルの .lnnote / .lnfragment を表示
+  loilonote find <noteId> <keyword>          カード本文を検索
 
 書き込み:
   loilonote new <courseId> <name> [text...]           新規ノート

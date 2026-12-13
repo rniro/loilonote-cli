@@ -31,6 +31,13 @@
 | POST | `/api/notes/{id}/rename` | 名前変更 |
 | DELETE | `/api/notes/{id}` | 削除 |
 | POST | `/api/apps/authenticate` | ユーザー情報（`app_id` + `auth_token`） |
+| GET | `/api/courses/{id}/submissions/v2?limit=100` | 提出物の一覧 |
+| GET | `/api/courses/{id}` | 授業の詳細（`document_groups`） |
+| GET | `/api/document_groups/{gid}/contents` | 資料箱のフォルダ内容 |
+| GET | `/api/documents/{id}` | 資料のダウンロード（`.lnfragment` など） |
+| GET | `/api/courses/{id}/timeline_entries?count=100` | タイムライン |
+| POST | `/api/courses/{c}/submissions/{n}/v2` | 提出 |
+| POST | `/api/generic_files?extension=.png` | サムネイル画像のアップロード |
 
 ### 授業一覧の形
 
@@ -93,6 +100,62 @@ content.asset.remote_id  pdf / picture などの実体
 ### アップロード（上書き）
 
 `id` と `course_id` を付け、`version` は**既存 +1** にする。同じ値だと `version_error` (400)。
+
+## 提出物
+
+```
+GET /api/courses/{id}/submissions/v2?limit=100
+→ { "submissions": [ { submission_number, message, expiry, submitted, open_at } ] }
+```
+
+## 資料箱
+
+```
+GET /api/courses/{id}
+→ course.document_groups = {
+    common_group_id, common_group_has_contents,
+    class_group_ids: [{ id, name }]
+  }
+
+GET /api/document_groups/{gid}/contents
+→ { name, documents: [{ id, name, extension, timestamp }], subfolders: [{ id, name }] }
+
+GET /api/documents/{id}   （ZIP。.lnfragment など）
+```
+
+## タイムライン
+
+```
+GET /api/courses/{id}/timeline_entries?count=100
+→ { entries: [ { id, timestamp, type, <type>: {...} } ] }
+```
+
+`type` は `share` / `assignment` / `submission` など。ペイロードは
+`author.display_name`、`message` / `submission_message`、`submission_number`、
+`document.{id,extension,page_count}` を持つ。
+
+## .lnfragment（提出・資料）
+
+ZIP は `body` のみ。`body` は `entire_body` に通常の body を持ち、
+外側にも同じ内容を展開する:
+
+```json
+{
+  "entire_body": { "format": "note", "version": "...", "features": [], "data": {} },
+  "frames": [], "connections": [], "group_states": [], "fold_states": [],
+  "tree_states": [], "favorite_items": [], "pinned_items": []
+}
+```
+
+## 提出の必須条件（実機で判明）
+
+```
+data                  : .lnfragment のバイト列
+thumbnails            : [{index, small:<ファイルID>, medium:<ファイルID>}]  ← 空配列は 400
+annotation_thumbnails : []
+```
+
+サムネイルは `POST /api/generic_files?extension=.png` に PNG を送り、返った `id` を使う。
 
 ## 罠
 

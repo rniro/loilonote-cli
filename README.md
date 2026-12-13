@@ -15,13 +15,35 @@
 | `loilonote read <noteId>` | カードの本文を表示 |
 | `loilonote search <keyword>` | ノート名を検索 |
 | `loilonote whoami` | 自分の情報 |
+| `loilonote unsubmitted` | 全授業の未提出（期限切れも表示） |
+| `loilonote assignments <courseId>` | 提出物の一覧（提出済み/未提出） |
+| `loilonote materials <courseId>` | 資料箱をツリー表示（再帰） |
+| `loilonote timeline <courseId> [count]` | タイムライン |
+| `loilonote doc <documentId>` | 資料（`.lnfragment`）を読む |
+| `loilonote body <noteId>` | ノートの `body` を JSON で表示 |
+| `loilonote inspect <noteId>` | 構造の要約（型・gadget・tree_states） |
+| `loilonote dump <noteId> [--out file]` | `.lnnote` を保存 |
+| `loilonote open <file>` | ローカルの `.lnnote` / `.lnfragment` を表示 |
+| `loilonote find <noteId> <keyword>` | カード本文を検索 |
 | `loilonote new <courseId> <name> [text...]` | ノートを新規作成（text ごとにカード） |
 | `loilonote append <noteId> <courseId> <text...>` | カードを追加 |
 | `loilonote set <noteId> <courseId> <index> <text...>` | カードの本文を書き換え |
 | `loilonote rename <noteId> <newName...>` | ノート名を変更 |
 | `loilonote delete <noteId>` | ノートを削除（危険） |
 
-`--json` を付けると JSON で出力します（`courses` / `notes` / `read` / `whoami`）。
+`--json` を付けると JSON で出力します（`courses` / `notes` / `read` / `whoami` /
+`unsubmitted` / `assignments` / `materials` / `timeline` / `doc`）。
+
+### ノートの構造を調べる
+
+```sh
+loilonote dump 87654321            # .lnnote を保存
+loilonote inspect 87654321         # カード型・gadget・tree_states の要約
+loilonote body 87654321            # body 全体を JSON で
+loilonote open 87654321.lnnote     # 手元のファイルを表示
+loilonote doc 275081815            # 資料（.lnfragment）のカード
+loilonote find 87654321 キーワード  # カード本文を検索
+```
 
 書き込みは必ず `~/.loilonote/backups/` に元の `.lnnote` を保存してから行い、
 `version` を +1 して送ります（楽観的ロック）。
