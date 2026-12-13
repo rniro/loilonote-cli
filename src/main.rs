@@ -114,15 +114,102 @@ fn run() -> Result<()> {
         }
 
         "notes" => {
-            need(rest, 1, "loilonote notes <courseId>")?;
+            need(rest, 1, "loilonote notes <courseId> [--days N] [--limit N]")?;
+            let (days, limit) = parse_days_limit(&rest[1..])?;
             let api = Api::new(token::get(&paths, false)?)?;
-            let list = api.list_notes(&rest[0])?;
+            let list = recent_notes(api.list_notes(&rest[0])?, days, limit);
             if as_json {
                 println!("{}", serde_json::to_string_pretty(&list)?);
                 return Ok(());
             }
             for n in &list {
                 println!("{}", api::json_note_summary(n));
+            }
+        }
+
+        // 全授業から直近のノートを集める
+        "recent" => {
+            let mut days = 7u32;
+            let mut limit = 30usize;
+            let mut i = 0;
+            while i < rest.len() {
+                if rest[i] == "--days" && i + 1 < rest.len() {
+                    days = parse_num(&rest[i + 1], "--days")?;
+                    i += 2;
+                } else if let Some(v) = rest[i].strip_prefix("--days=") {
+                    days = parse_num(v, "--days")?;
+                    i += 1;
+                } else if rest[i] == "--limit" && i + 1 < rest.len() {
+                    limit = parse_num(&rest[i + 1], "--limit")?;
+                    i += 2;
+                } else if let Some(v) = rest[i].strip_prefix("--limit=") {
+                    limit = parse_num(v, "--limit")?;
+                    i += 1;
+                } else if let Ok(d) = rest[i].parse::<u32>() {
+                    days = d;
+                    i += 1;
+                } else {
+                    return Err(anyhow!(
+                        "不明な引数: {}（日数 / --days / --limit）",
+                        rest[i]
+                    ));
+                }
+            }
+
+            let api = Api::new(token::get(&paths, false)?)?;
+            let cutoff = timeutil::now_unix() - days as i64 * 86_400;
+            let mut rows: Vec<(i64, String, String, String, String)> = Vec::new();
+            for c in api.list_courses()? {
+                let Ok(list) = api.list_notes(&c.id) else {
+                    continue;
+                };
+                for n in list {
+                    let Some(ts) = note_timestamp(&n) else {
+                        continue;
+                    };
+                    if ts < cutoff {
+                        continue;
+                    }
+                    rows.push((
+                        ts,
+                        n.get("updated_at")
+                            .or_else(|| n.get("metadata_updated_at"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        c.name.clone(),
+                        n.get("id").map(value_text).unwrap_or_default(),
+                        n.get("name")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                    ));
+                }
+            }
+            rows.sort_by_key(|r| std::cmp::Reverse(r.0));
+            rows.truncate(limit);
+
+            if as_json {
+                let arr: Vec<_> = rows
+                    .iter()
+                    .map(|(_, updated_at, course, id, name)| {
+                        json!({
+                            "updatedAt": updated_at,
+                            "course": course,
+                            "noteId": id,
+                            "name": name,
+                        })
+                    })
+                    .collect();
+                println!("{}", serde_json::to_string_pretty(&arr)?);
+                return Ok(());
+            }
+            if rows.is_empty() {
+                println!("直近 {days} 日で更新されたノートはありません");
+                return Ok(());
+            }
+            for (_, updated_at, course, id, name) in &rows {
+                println!("{updated_at}\t{course}\t{id}\t{name}");
             }
         }
 
@@ -513,7 +600,24 @@ fn run() -> Result<()> {
         }
 
         "feed" => {
-            let count: u32 = rest.first().and_then(|v| v.parse().ok()).unwrap_or(50);
+            let mut count = 50u32;
+            let mut days: Option<u32> = None;
+            let mut i = 0;
+            while i < rest.len() {
+                if rest[i] == "--days" && i + 1 < rest.len() {
+                    days = Some(parse_num(&rest[i + 1], "--days")?);
+                    i += 2;
+                } else if let Some(v) = rest[i].strip_prefix("--days=") {
+                    days = Some(parse_num(v, "--days")?);
+                    i += 1;
+                } else if let Ok(c) = rest[i].parse::<u32>() {
+                    count = c;
+                    i += 1;
+                } else {
+                    return Err(anyhow!("不明な引数: {}（件数 / --days）", rest[i]));
+                }
+            }
+            let cutoff = days.map(|d| timeutil::now_unix() - d as i64 * 86_400);
             let api = Api::new(token::get(&paths, false)?)?;
             let mut rows: Vec<(String, String, serde_json::Value)> = Vec::new();
             for c in api.list_courses()? {
@@ -526,10 +630,15 @@ fn run() -> Result<()> {
                         .and_then(|v| v.as_str())
                         .unwrap_or("")
                         .to_string();
+                    if let (Some(cut), Some(t)) = (cutoff, timeutil::parse_rfc3339(&ts)) {
+                        if t < cut {
+                            continue;
+                        }
+                    }
                     rows.push((ts, c.name.clone(), e));
                 }
             }
-            rows.sort_by(|a, b| b.0.cmp(&a.0));
+            rows.sort_by_key(|r| std::cmp::Reverse(r.0.clone()));
 
             if as_json {
                 let arr: Vec<_> = rows
@@ -1279,6 +1388,59 @@ fn value_text(v: &serde_json::Value) -> String {
     }
 }
 
+fn parse_num<T: std::str::FromStr>(s: &str, flag: &str) -> Result<T> {
+    s.parse()
+        .map_err(|_| anyhow!("{flag} は数値で指定してください: {s}"))
+}
+
+/// `--days N` / `--limit N` を読む（順不同）
+fn parse_days_limit(args: &[String]) -> Result<(Option<u32>, Option<usize>)> {
+    let mut days = None;
+    let mut limit = None;
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--days" && i + 1 < args.len() {
+            days = Some(parse_num(&args[i + 1], "--days")?);
+            i += 2;
+        } else if let Some(v) = args[i].strip_prefix("--days=") {
+            days = Some(parse_num(v, "--days")?);
+            i += 1;
+        } else if args[i] == "--limit" && i + 1 < args.len() {
+            limit = Some(parse_num(&args[i + 1], "--limit")?);
+            i += 2;
+        } else if let Some(v) = args[i].strip_prefix("--limit=") {
+            limit = Some(parse_num(v, "--limit")?);
+            i += 1;
+        } else {
+            return Err(anyhow!("不明な引数: {}（--days / --limit）", args[i]));
+        }
+    }
+    Ok((days, limit))
+}
+
+fn note_timestamp(n: &serde_json::Value) -> Option<i64> {
+    n.get("updated_at")
+        .or_else(|| n.get("metadata_updated_at"))
+        .and_then(|v| v.as_str())
+        .and_then(timeutil::parse_rfc3339)
+}
+
+fn recent_notes(
+    list: Vec<serde_json::Value>,
+    days: Option<u32>,
+    limit: Option<usize>,
+) -> Vec<serde_json::Value> {
+    let mut out = list;
+    if let Some(d) = days {
+        let cutoff = timeutil::now_unix() - d as i64 * 86_400;
+        out.retain(|n| note_timestamp(n).map(|t| t >= cutoff).unwrap_or(false));
+    }
+    if let Some(l) = limit {
+        out.truncate(l);
+    }
+    out
+}
+
 fn normalize_ext(ext: Option<&str>) -> String {
     match ext {
         Some(e) if !e.is_empty() && !e.starts_with('.') => format!(".{e}"),
@@ -1397,13 +1559,14 @@ fn print_help() {
 
 読み取り:
   loilonote courses [--json]                 授業一覧
-  loilonote notes <courseId> [--json]        ノート一覧
+  loilonote notes <courseId> [--days N] [--limit N] [--json]  ノート一覧
   loilonote read <noteId> [--json]           カード本文
   loilonote search <keyword>                 ノート名を検索
   loilonote whoami [--json]                  自分の情報
 
 提出物・資料・タイムライン:
   loilonote unsubmitted [--json]             全授業の未提出
+  loilonote recent [days] [--limit N]        全授業の直近ノート（既定7日）
   loilonote assignments <courseId> [--json]  提出物の一覧
   loilonote materials <courseId> [--json]    資料箱（再帰）
   loilonote timeline <courseId> [count]      タイムライン
@@ -1426,7 +1589,7 @@ fn print_help() {
   loilonote outline <noteId> [--text]        カード一覧（index / 種類 / 内容）
   loilonote stats <noteId> [--json]          枚数・作者・文字数・ファイル数
   loilonote export <noteId> [--out f.md]     Markdown に書き出す
-  loilonote feed [count] [--json]            全授業のタイムラインをまとめる
+  loilonote feed [count] [--days N] [--json] 全授業のタイムラインをまとめる
 
 書き込み:
   loilonote new <courseId> <name> [text...]           新規ノート
@@ -1453,6 +1616,27 @@ fn print_help() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_note_timestamp() {
+        let n = json!({ "updated_at": "2026-11-30T14:59:59.000+09:00" });
+        assert_eq!(note_timestamp(&n), Some(1_796_018_399));
+        assert_eq!(note_timestamp(&json!({})), None);
+    }
+
+    #[test]
+    fn applies_limit_to_recent_notes() {
+        let list = vec![json!({ "id": 1 }), json!({ "id": 2 })];
+        assert_eq!(recent_notes(list.clone(), None, Some(1)).len(), 1);
+        assert_eq!(recent_notes(list, None, None).len(), 2);
+    }
+
+    #[test]
+    fn parses_days_and_limit_flags() {
+        let args = vec!["--days=7".to_string(), "--limit".into(), "5".into()];
+        let (days, limit) = parse_days_limit(&args).unwrap();
+        assert_eq!((days, limit), (Some(7), Some(5)));
+    }
 
     #[test]
     fn normalizes_extensions() {

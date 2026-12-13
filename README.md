@@ -11,7 +11,7 @@
 |---|---|
 | `loilonote login` | ブラウザを開いてログイン（Google / ロイロID / Microsoft） |
 | `loilonote courses` | 授業一覧 |
-| `loilonote notes <courseId>` | ノート一覧 |
+| `loilonote notes <courseId> [--days N] [--limit N]` | ノート一覧（直近 N 日に絞れる） |
 | `loilonote read <noteId>` | カードの本文を表示 |
 | `loilonote search <keyword>` | ノート名を検索 |
 | `loilonote whoami` | 自分の情報 |
@@ -31,7 +31,8 @@
 | `loilonote outline <noteId>` | カード一覧（index / 種類 / 内容） |
 | `loilonote stats <noteId>` | 枚数・作者・文字数・ファイル数の集計 |
 | `loilonote export <noteId>` | Markdown に書き出す |
-| `loilonote feed [count]` | 全授業のタイムラインを新しい順にまとめる |
+| `loilonote recent [days] [--limit N]` | 全授業の直近ノート（既定 7 日） |
+| `loilonote feed [count] [--days N]` | 全授業のタイムラインを新しい順にまとめる |
 | `loilonote fragment <noteId>` | 提出用 `.lnfragment` を作る |
 | `loilonote check <noteId\|file>` | 提出できる構造か確認 |
 | `loilonote submit <noteId> <courseId> <n>` | 提出（既定はドライラン、`--send` で送信） |
@@ -60,6 +61,9 @@ loilonote outline 87654321         # カードの一覧（本文なし）
 loilonote stats 87654321           # 種類・作者・文字数の集計
 loilonote export 87654321          # 87654321.md に書き出す
 loilonote feed 50                  # 全授業のタイムラインをまとめる
+loilonote notes 13017850 --days 7 --limit 10   # 7日以内に更新されたノート
+loilonote recent 3                 # 全授業の直近3日
+loilonote feed --days 2            # 直近2日のタイムラインだけ
 ```
 
 ### 提出する
