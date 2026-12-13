@@ -1,0 +1,38 @@
+{
+  "name": "loilonote",
+  "version": "0.1.0",
+  "description": "Unofficial LoiLoNote School CLI (Rust binary, npm wrapper)",
+  "license": "MIT",
+  "bin": {
+    "loilonote": "bin/loilonote.js"
+  },
+  "files": [
+    "bin/",
+    "lib/",
+    "scripts/",
+    "README.md",
+    "README.en.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "postinstall": "node scripts/install.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rniro/loilonote-cli.git"
+  },
+  "bugs": {
+    "url": "https://github.com/rniro/loilonote-cli/issues"
+  },
+  "homepage": "https://github.com/rniro/loilonote-cli#readme",
+  "keywords": [
+    "loilonote",
+    "loilo",
+    "cli",
+    "education",
+    "rust"
+  ]
+}

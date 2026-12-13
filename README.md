@@ -103,6 +103,18 @@ npx playwright-core install chromium
 
 `LOILONOTE_BROWSER` で任意の Chromium 系実行ファイルを指定できます。
 
+## npm でインストール
+
+```sh
+npm install -g loilonote
+npx loilonote help
+```
+
+macOS（arm64 / x64）、Linux（x64 / arm64）、Windows（x64）のビルド済み
+バイナリを GitHub Releases から取得し、SHA-256 を検証します。
+オフライン環境では `LOILONOTE_SKIP_DOWNLOAD=1`、既存のバイナリを使う場合は
+`LOILONOTE_BINARY=/path/to/loilonote` を指定してください。
+
 ## ビルドとインストール
 
 ```sh
