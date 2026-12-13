@@ -48,12 +48,17 @@ impl Browser {
             .with_context(|| format!("Chromium を起動できません: {}", exe.display()))?;
         let port = wait_port(&port_file, Duration::from_secs(25))?;
         let ws_url = page_ws_url(port)?;
-        let (mut ws, _) = connect(&ws_url).with_context(|| format!("CDP に接続できません: {ws_url}"))?;
+        let (mut ws, _) =
+            connect(&ws_url).with_context(|| format!("CDP に接続できません: {ws_url}"))?;
         if let MaybeTlsStream::Plain(s) = ws.get_mut() {
             let _ = s.set_read_timeout(Some(Duration::from_millis(250)));
         }
 
-        let mut b = Browser { child, ws, next_id: 0 };
+        let mut b = Browser {
+            child,
+            ws,
+            next_id: 0,
+        };
         b.send("Network.enable", json!({}))?;
         b.send("Page.enable", json!({}))?;
         Ok(b)
@@ -105,7 +110,11 @@ impl Browser {
     }
 
     pub fn navigate(&mut self, url: &str) -> Result<()> {
-        self.request("Page.navigate", json!({ "url": url }), Duration::from_secs(15))?;
+        self.request(
+            "Page.navigate",
+            json!({ "url": url }),
+            Duration::from_secs(15),
+        )?;
         Ok(())
     }
 
@@ -115,7 +124,11 @@ impl Browser {
             json!({ "urls": urls }),
             Duration::from_secs(10),
         )?;
-        Ok(res.get("cookies").and_then(|c| c.as_array()).cloned().unwrap_or_default())
+        Ok(res
+            .get("cookies")
+            .and_then(|c| c.as_array())
+            .cloned()
+            .unwrap_or_default())
     }
 
     /// `n.loilo.tv` へのリクエストから auth_token を拾い、`verify` が通ったものを返す
@@ -128,7 +141,9 @@ impl Browser {
         while Instant::now() < deadline {
             match self.try_read()? {
                 Some(msg) => {
-                    if msg.get("method").and_then(|m| m.as_str()) != Some("Network.requestWillBeSent") {
+                    if msg.get("method").and_then(|m| m.as_str())
+                        != Some("Network.requestWillBeSent")
+                    {
                         continue;
                     }
                     let url = msg
@@ -178,7 +193,9 @@ impl Drop for Browser {
 fn extract_token(s: &str) -> Option<String> {
     let idx = s.find("auth_token=")? + "auth_token=".len();
     let rest = &s[idx..];
-    let end = rest.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(rest.len());
+    let end = rest
+        .find(|c: char| !c.is_ascii_alphanumeric())
+        .unwrap_or(rest.len());
     if end == 0 {
         None
     } else {
@@ -241,7 +258,10 @@ pub fn find_chromium() -> Result<PathBuf> {
         if p.exists() {
             return Ok(p);
         }
-        return Err(anyhow!("LOILONOTE_BROWSER のパスが存在しません: {}", p.display()));
+        return Err(anyhow!(
+            "LOILONOTE_BROWSER のパスが存在しません: {}",
+            p.display()
+        ));
     }
 
     let mut cands: Vec<PathBuf> = Vec::new();

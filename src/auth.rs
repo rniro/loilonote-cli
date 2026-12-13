@@ -63,7 +63,10 @@ pub fn login(paths: &Paths) -> Result<String> {
 
     println!();
     println!("✔ ログインを検知しました（API で認証を確認済み）。");
-    println!("  token : {}…（約24時間有効・自動更新）", &tk[..tk.len().min(6)]);
+    println!(
+        "  token : {}…（約24時間有効・自動更新）",
+        &tk[..tk.len().min(6)]
+    );
     println!("  保存先: {}", paths.home.display());
     println!();
     println!("次のコマンドで試せます:");

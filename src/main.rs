@@ -49,7 +49,11 @@ fn run() -> Result<()> {
     args.retain(|a| a != "--json");
 
     let cmd = args.first().cloned().unwrap_or_default();
-    let rest = if args.is_empty() { &args[..] } else { &args[1..] };
+    let rest = if args.is_empty() {
+        &args[..]
+    } else {
+        &args[1..]
+    };
 
     if cmd.is_empty() || cmd == "-h" || cmd == "--help" || cmd == "help" {
         print_help();
@@ -120,7 +124,10 @@ fn run() -> Result<()> {
             let api = Api::new(token::get(&paths, false)?)?;
             let note = api.download_note(&rest[0])?;
             if as_json {
-                println!("{}", serde_json::to_string_pretty(&api::note_json(&note, &rest[0]))?);
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&api::note_json(&note, &rest[0]))?
+                );
                 return Ok(());
             }
             let cards = cards_of(&note.body);
@@ -136,7 +143,10 @@ fn run() -> Result<()> {
                     c.index + 1,
                     cards.len(),
                     c.kind,
-                    c.author.as_ref().map(|a| format!(" by {a}")).unwrap_or_default()
+                    c.author
+                        .as_ref()
+                        .map(|a| format!(" by {a}"))
+                        .unwrap_or_default()
                 );
                 if c.texts.is_empty() {
                     println!(
@@ -162,7 +172,9 @@ fn run() -> Result<()> {
             let api = Api::new(token::get(&paths, false)?)?;
             let mut hit = 0;
             for c in api.list_courses()? {
-                let Ok(list) = api.list_notes(&c.id) else { continue };
+                let Ok(list) = api.list_notes(&c.id) else {
+                    continue;
+                };
                 for n in &list {
                     let name = n.get("name").and_then(|v| v.as_str()).unwrap_or_default();
                     if name.contains(kw.as_str()) {
@@ -213,7 +225,11 @@ fn run() -> Result<()> {
             let res = api.create_note(course_id, name, &texts, Some(&me))?;
             let id = res
                 .get("id")
-                .and_then(|v| v.as_str().map(str::to_string).or_else(|| Some(v.to_string())))
+                .and_then(|v| {
+                    v.as_str()
+                        .map(str::to_string)
+                        .or_else(|| Some(v.to_string()))
+                })
                 .unwrap_or_else(|| "?".into());
             println!("作成しました: id={} name={}", id, name);
             println!("  読む: loilonote read {}", id);
@@ -247,7 +263,11 @@ fn run() -> Result<()> {
         }
 
         "set" => {
-            need(rest, 4, "loilonote set <noteId> <courseId> <index> <text...>")?;
+            need(
+                rest,
+                4,
+                "loilonote set <noteId> <courseId> <index> <text...>",
+            )?;
             let index: usize = rest[2]
                 .parse()
                 .map_err(|_| anyhow!("index は 0 以上の整数: {}", rest[2]))?;
@@ -273,7 +293,9 @@ fn run() -> Result<()> {
                 let g = gadgets
                     .as_object_mut()
                     .ok_or_else(|| anyhow!("gadgets がオブジェクトではありません"))?;
-                let title = g.entry("title").or_insert_with(|| json!({ "attributes": [] }));
+                let title = g
+                    .entry("title")
+                    .or_insert_with(|| json!({ "attributes": [] }));
                 title
                     .as_object_mut()
                     .ok_or_else(|| anyhow!("title がオブジェクトではありません"))?
@@ -309,8 +331,9 @@ fn run() -> Result<()> {
 
 fn whoami(paths: &Paths, api: &Api) -> Result<Me> {
     let cookies = auth::cookies_for_api(paths)?;
-    api.whoami(&cookies)?
-        .ok_or_else(|| anyhow!("自分の情報が取得できません（`loilonote login` でログインし直してください）"))
+    api.whoami(&cookies)?.ok_or_else(|| {
+        anyhow!("自分の情報が取得できません（`loilonote login` でログインし直してください）")
+    })
 }
 
 fn need(args: &[String], n: usize, usage: &str) -> Result<()> {

@@ -23,7 +23,8 @@ pub fn parse_note(bytes: &[u8]) -> Result<Note> {
     }
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).context("ZIP を開けません")?;
 
-    let body_raw = read_entry(&mut zip, "body")?.ok_or_else(|| anyhow!("ZIP 内に body がありません"))?;
+    let body_raw =
+        read_entry(&mut zip, "body")?.ok_or_else(|| anyhow!("ZIP 内に body がありません"))?;
     let header_raw = read_entry(&mut zip, "header")?;
     let version_raw = read_entry(&mut zip, "version")?;
 
@@ -37,7 +38,11 @@ pub fn parse_note(bytes: &[u8]) -> Result<Note> {
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| ELEMENT_VERSION.to_string());
 
-    Ok(Note { version, header, body })
+    Ok(Note {
+        version,
+        header,
+        body,
+    })
 }
 
 fn read_entry<R: Read + std::io::Seek>(
@@ -50,7 +55,8 @@ fn read_entry<R: Read + std::io::Seek>(
         Err(e) => return Err(e.into()),
     };
     let mut s = String::new();
-    f.read_to_string(&mut s).with_context(|| format!("{name} を読めません"))?;
+    f.read_to_string(&mut s)
+        .with_context(|| format!("{name} を読めません"))?;
     Ok(Some(s))
 }
 
@@ -59,8 +65,8 @@ pub fn build_note(version: &str, header: &Value, body: &Value) -> Result<Vec<u8>
     let mut buf = std::io::Cursor::new(Vec::new());
     {
         let mut w = zip::ZipWriter::new(&mut buf);
-        let opts = zip::write::FileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated);
+        let opts =
+            zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
         w.start_file("version", opts)?;
         w.write_all(version.as_bytes())?;
         w.start_file("header", opts)?;
@@ -104,12 +110,7 @@ pub fn make_empty_body() -> Value {
 }
 
 /// カード（frame）を 1 枚組み立てる
-pub fn make_card(
-    text: &str,
-    kind: &str,
-    author: Option<(&str, &str)>,
-    index: usize,
-) -> Value {
+pub fn make_card(text: &str, kind: &str, author: Option<(&str, &str)>, index: usize) -> Value {
     let author_json = match author {
         Some((id, name)) => json!({ "id": id, "name": name }),
         None => Value::Null,
@@ -167,7 +168,10 @@ pub fn rebuild_tree_states(body: &mut Value) {
         .and_then(|f| f.as_array())
         .map(|frames| frames.iter().filter_map(|f| f.get("id").cloned()).collect())
         .unwrap_or_default();
-    let states: Vec<Value> = ids.into_iter().map(|id| json!({ "id": id, "children": [] })).collect();
+    let states: Vec<Value> = ids
+        .into_iter()
+        .map(|id| json!({ "id": id, "children": [] }))
+        .collect();
     if let Some(data) = body.get_mut("data").and_then(|d| d.as_object_mut()) {
         data.insert("tree_states".into(), Value::Array(states));
     }
@@ -201,14 +205,19 @@ pub fn cards_of(body: &Value) -> Vec<Card> {
             let mut other_gadgets = Vec::new();
             if let Some(g) = gadgets {
                 for key in ["title", "text", "rich_text", "text_box"] {
-                    if let Some(t) = g.get(key).and_then(|x| x.get("text")).and_then(|t| t.as_str()) {
+                    if let Some(t) = g
+                        .get(key)
+                        .and_then(|x| x.get("text"))
+                        .and_then(|t| t.as_str())
+                    {
                         if !t.trim().is_empty() {
                             texts.push(t.to_string());
                         }
                     }
                 }
                 for key in g.keys() {
-                    if !["title", "text", "rich_text", "text_box", "drawn"].contains(&key.as_str()) {
+                    if !["title", "text", "rich_text", "text_box", "drawn"].contains(&key.as_str())
+                    {
                         other_gadgets.push(key.clone());
                     }
                 }
@@ -216,7 +225,11 @@ pub fn cards_of(body: &Value) -> Vec<Card> {
             Card {
                 index,
                 id: f.get("id").and_then(|i| i.as_str()).map(str::to_string),
-                kind: f.get("type").and_then(|t| t.as_str()).unwrap_or("?").to_string(),
+                kind: f
+                    .get("type")
+                    .and_then(|t| t.as_str())
+                    .unwrap_or("?")
+                    .to_string(),
                 author: f
                     .get("metadata")
                     .and_then(|m| m.get("author"))
@@ -262,8 +275,22 @@ pub fn uuid() -> String {
     let h: Vec<String> = b.iter().map(|x| format!("{x:02x}")).collect();
     format!(
         "{}{}{}{}-{}{}-{}{}-{}{}-{}{}{}{}{}{}",
-        h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], h[8], h[9], h[10], h[11], h[12], h[13],
-        h[14], h[15]
+        h[0],
+        h[1],
+        h[2],
+        h[3],
+        h[4],
+        h[5],
+        h[6],
+        h[7],
+        h[8],
+        h[9],
+        h[10],
+        h[11],
+        h[12],
+        h[13],
+        h[14],
+        h[15]
     )
 }
 
@@ -302,7 +329,10 @@ mod tests {
         let mut body = make_empty_body();
         body["data"]["frames"] = json!([make_card("あ", "title", None, 0)]);
         rebuild_tree_states(&mut body);
-        assert_eq!(body["data"]["tree_states"][0]["id"], body["data"]["frames"][0]["id"]);
+        assert_eq!(
+            body["data"]["tree_states"][0]["id"],
+            body["data"]["frames"][0]["id"]
+        );
         assert_eq!(body["features"], json!(["sheet", "hangingPunctuation"]));
     }
 
@@ -316,6 +346,9 @@ mod tests {
 
     #[test]
     fn rejects_non_zip() {
-        assert!(parse_note(b"<html>nope</html>").unwrap_err().to_string().contains("ZIP ではありません"));
+        assert!(parse_note(b"<html>nope</html>")
+            .unwrap_err()
+            .to_string()
+            .contains("ZIP ではありません"));
     }
 }

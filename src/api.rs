@@ -8,8 +8,8 @@ use serde_json::{json, Value};
 
 use crate::config::{Paths, API};
 use crate::note::{
-    build_note, make_card, make_device_id, make_empty_body, make_header, parse_note, rebuild_tree_states,
-    Note,
+    build_note, make_card, make_device_id, make_empty_body, make_header, parse_note,
+    rebuild_tree_states, Note,
 };
 
 #[derive(Debug, Clone, Deserialize)]
@@ -47,7 +47,10 @@ impl Api {
             .user_agent(concat!("loilonote-rs/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(120))
             .build()?;
-        Ok(Self { http, token: token.into() })
+        Ok(Self {
+            http,
+            token: token.into(),
+        })
     }
 
     fn url(&self, path: &str) -> String {
@@ -64,14 +67,18 @@ impl Api {
                 "HTTP {} {}{}",
                 status.as_u16(),
                 path.split('?').next().unwrap_or(path),
-                if body.trim().is_empty() { String::new() } else { format!(" — {}", body.trim()) }
+                if body.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!(" — {}", body.trim())
+                }
             ));
         }
         Ok(res)
     }
 
     pub fn get_json(&self, path: &str) -> Result<Value> {
-        Ok(self.get(path)?.json().context("JSON の解析に失敗しました")?)
+        self.get(path)?.json().context("JSON の解析に失敗しました")
     }
 
     pub fn get_bytes(&self, path: &str) -> Result<Vec<u8>> {
@@ -95,8 +102,15 @@ impl Api {
             for c in list {
                 if let Some(id) = c.get("course_id") {
                     out.push(Course {
-                        id: id.as_str().map(str::to_string).unwrap_or_else(|| id.to_string()),
-                        name: c.get("name").and_then(|n| n.as_str()).unwrap_or("(無名)").to_string(),
+                        id: id
+                            .as_str()
+                            .map(str::to_string)
+                            .unwrap_or_else(|| id.to_string()),
+                        name: c
+                            .get("name")
+                            .and_then(|n| n.as_str())
+                            .unwrap_or("(無名)")
+                            .to_string(),
                         group: group_name.map(str::to_string),
                     });
                 }
@@ -109,7 +123,10 @@ impl Api {
         let d = self.get_json(&format!(
             "/api/notes/v2?course_id={course_id}&order_by=update_time_desc"
         ))?;
-        Ok(d.get("notes").and_then(|n| n.as_array()).cloned().unwrap_or_default())
+        Ok(d.get("notes")
+            .and_then(|n| n.as_array())
+            .cloned()
+            .unwrap_or_default())
     }
 
     pub fn download_note_raw(&self, note_id: &str) -> Result<Vec<u8>> {
@@ -130,11 +147,19 @@ impl Api {
         }
         form = form.part("data", part);
 
-        let res = self.http.post(self.url("/api/notes/upload")).multipart(form).send()?;
+        let res = self
+            .http
+            .post(self.url("/api/notes/upload"))
+            .multipart(form)
+            .send()?;
         let status = res.status();
         let text = res.text().unwrap_or_default();
         if !status.is_success() {
-            return Err(anyhow!("HTTP {} /api/notes/upload — {}", status.as_u16(), text.chars().take(200).collect::<String>()));
+            return Err(anyhow!(
+                "HTTP {} /api/notes/upload — {}",
+                status.as_u16(),
+                text.chars().take(200).collect::<String>()
+            ));
         }
         Ok(serde_json::from_str(&text).unwrap_or(Value::String(text)))
     }
@@ -166,7 +191,8 @@ impl Api {
         let header = make_header(author_ref.map(|(id, _)| id), Some(&make_device_id()));
         let zip = build_note("3", &header, &body)?;
 
-        let mut fields: Vec<(&str, String)> = vec![("name", name.to_string()), ("version", "3".to_string())];
+        let mut fields: Vec<(&str, String)> =
+            vec![("name", name.to_string()), ("version", "3".to_string())];
         if !course_id.is_empty() && course_id != "self-study" {
             fields.push(("course_id", course_id.to_string()));
         }
@@ -174,7 +200,13 @@ impl Api {
     }
 
     /// 既存ノートを書き換える（必ずバックアップを取る・version +1）
-    pub fn update_note<F>(&self, note_id: &str, course_id: &str, paths: &Paths, mutate: F) -> Result<String>
+    pub fn update_note<F>(
+        &self,
+        note_id: &str,
+        course_id: &str,
+        paths: &Paths,
+        mutate: F,
+    ) -> Result<String>
     where
         F: FnOnce(&mut Value) -> Result<()>,
     {
@@ -188,13 +220,13 @@ impl Api {
 
         let v: i64 = note.version.parse().unwrap_or(3);
         let next = (v + 1).to_string();
-        let header = note.header.unwrap_or_else(|| make_header(None, Some(&make_device_id())));
+        let header = note
+            .header
+            .unwrap_or_else(|| make_header(None, Some(&make_device_id())));
         let zip = build_note(&next, &header, &body)?;
 
-        let mut fields: Vec<(&str, String)> = vec![
-            ("id", note_id.to_string()),
-            ("version", next.clone()),
-        ];
+        let mut fields: Vec<(&str, String)> =
+            vec![("id", note_id.to_string()), ("version", next.clone())];
         if !course_id.is_empty() && course_id != "self-study" {
             fields.push(("course_id", course_id.to_string()));
         }
@@ -214,13 +246,20 @@ impl Api {
         let status = res.status();
         let text = res.text().unwrap_or_default();
         if !status.is_success() {
-            return Err(anyhow!("HTTP {} {} ", status.as_u16(), text.chars().take(160).collect::<String>()));
+            return Err(anyhow!(
+                "HTTP {} {} ",
+                status.as_u16(),
+                text.chars().take(160).collect::<String>()
+            ));
         }
         Ok(serde_json::from_str(&text).unwrap_or(Value::String(text)))
     }
 
     pub fn delete(&self, note_id: &str) -> Result<()> {
-        let res = self.http.delete(self.url(&format!("/api/notes/{note_id}"))).send()?;
+        let res = self
+            .http
+            .delete(self.url(&format!("/api/notes/{note_id}")))
+            .send()?;
         let status = res.status();
         if !status.is_success() {
             let body: String = res.text().unwrap_or_default().chars().take(160).collect();
@@ -234,7 +273,10 @@ impl Api {
         let res = self
             .http
             .post(format!("{API}/api/apps/authenticate"))
-            .header("Content-Type", "application/x-www-form-urlencoded;charset=UTF-8")
+            .header(
+                "Content-Type",
+                "application/x-www-form-urlencoded;charset=UTF-8",
+            )
             .header("Origin", "https://loilonote.app")
             .header("Referer", "https://loilonote.app/")
             .header("Cookie", cookie_header)
@@ -249,8 +291,14 @@ impl Api {
         }
         Ok(Some(Me {
             id: d.get("user_id").cloned(),
-            name: d.get("display_name").and_then(|v| v.as_str()).map(str::to_string),
-            username: d.get("username").and_then(|v| v.as_str()).map(str::to_string),
+            name: d
+                .get("display_name")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            username: d
+                .get("username")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
         }))
     }
 }

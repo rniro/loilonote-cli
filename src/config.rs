@@ -16,10 +16,14 @@ pub struct Paths {
 impl Paths {
     pub fn locate() -> Result<Self> {
         if let Ok(h) = std::env::var("LOILONOTE_HOME") {
-            return Ok(Self { home: PathBuf::from(h) });
+            return Ok(Self {
+                home: PathBuf::from(h),
+            });
         }
         let home = std::env::var("HOME").map_err(|_| anyhow!("HOME が未設定です"))?;
-        Ok(Self { home: PathBuf::from(home).join(".loilonote") })
+        Ok(Self {
+            home: PathBuf::from(home).join(".loilonote"),
+        })
     }
 
     pub fn profile(&self) -> PathBuf {
