@@ -48,10 +48,15 @@ pub fn login(paths: &Paths) -> Result<String> {
     println!(" ログインを検知すると自動で保存します（最大10分）。中止は Ctrl+C。");
     println!("─────────────────────────────────────────────");
 
+    let timeout = std::env::var("LOILONOTE_LOGIN_TIMEOUT")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(600);
+
     let result = (|| -> Result<String> {
         b.navigate(LOGIN_URL)?;
         let tk = b
-            .wait_for_token(Duration::from_secs(600), verify_token)?
+            .wait_for_token(Duration::from_secs(timeout), verify_token)?
             .ok_or_else(|| anyhow!("ログインを検知できませんでした（タイムアウト）"))?;
         token::save(paths, &tk)?;
         let cookies = b.cookies(&["https://n.loilo.tv", "https://loilonote.app"])?;
