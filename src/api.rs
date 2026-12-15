@@ -13,6 +13,7 @@ use crate::note::{
     rebuild_tree_states, Note,
 };
 use crate::safety;
+use crate::{auth, fail, value_text};
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Me {
@@ -61,7 +62,19 @@ impl Api {
     }
 
     fn get(&self, path: &str) -> Result<reqwest::blocking::Response> {
-        let res = self.http.get(self.url(path)).send()?;
+        // 429 / 503 は Retry-After を尊重して最大2回まで再試行する
+        let mut attempt = 0;
+        let res = loop {
+            let res = self.http.get(self.url(path)).send()?;
+            let status = res.status();
+            if matches!(status.as_u16(), 429 | 503) && attempt < 2 {
+                let wait = retry_after(&res).unwrap_or(Duration::from_secs(2));
+                attempt += 1;
+                std::thread::sleep(wait.min(Duration::from_secs(30)));
+                continue;
+            }
+            break res;
+        };
         let status = res.status();
         if !status.is_success() {
             let body: String = res.text().unwrap_or_default().chars().take(160).collect();
@@ -211,6 +224,7 @@ impl Api {
         note_id: &str,
         course_id: &str,
         paths: &Paths,
+        force: bool,
         mutate: F,
     ) -> Result<String>
     where
@@ -218,8 +232,9 @@ impl Api {
     {
         safety::check_write("ノート更新", "update note")?;
         let raw = self.download_note_raw(note_id)?;
-        let backup = backup_note(paths, note_id, &raw)?;
         let note = parse_note(&raw)?;
+        check_authors(paths, self, &note.body, force)?;
+        let backup = backup_note(paths, note_id, &raw)?;
         let mut body = note.body;
 
         mutate(&mut body)?;
@@ -505,7 +520,86 @@ pub struct MaterialNode {
     pub children: Vec<MaterialNode>,
 }
 
-fn backup_note(paths: &Paths, note_id: &str, bytes: &[u8]) -> Result<String> {
+/// ノートに他のユーザーのカードが含まれていないか確認する。
+///
+/// - 複数の作者がいるノートは `--force` がない限り拒否
+/// - 自分のIDが分かる場合は、単一作者でも自分以外なら拒否
+pub fn check_authors(
+    paths: &Paths,
+    api: &Api,
+    body: &serde_json::Value,
+    force: bool,
+) -> Result<()> {
+    if force {
+        return Ok(());
+    }
+    let mut authors: std::collections::BTreeMap<String, String> = Default::default();
+    for f in body
+        .pointer("/data/frames")
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+    {
+        let a = f.pointer("/metadata/author");
+        let id = a
+            .and_then(|a| a.get("id"))
+            .map(value_text)
+            .unwrap_or_default();
+        if id.is_empty() {
+            continue;
+        }
+        let name = a
+            .and_then(|a| a.get("name"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        authors.insert(id, name);
+    }
+
+    let me = whoami_quiet(paths, api);
+    if authors.len() > 1 {
+        let list = authors
+            .iter()
+            .map(|(id, name)| format!("{name}({id})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        fail!(
+            "他のユーザーのカードを含むノートです: {list}。変更するには --force を付けてください",
+            "This note contains cards by other users: {list}. Add --force to modify it"
+        );
+    }
+    if let (Some(me), Some((id, name))) = (me, authors.iter().next()) {
+        if *id != me {
+            fail!(
+                "自分（{me}）のノートではありません: {name}({id})。変更するには --force を付けてください",
+                "This note does not belong to you ({me}): {name}({id}). Add --force to modify it"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// 自分（ユーザー名）を取得できれば返す。失敗しても止めない。
+fn whoami_quiet(paths: &Paths, api: &Api) -> Option<String> {
+    let cookies = auth::cookies_for_api(paths).ok()?;
+    let me = api.whoami(&cookies).ok()??;
+    me.name.or(me.username)
+}
+
+/// `Retry-After`（秒）を読む
+fn retry_after(res: &reqwest::blocking::Response) -> Option<Duration> {
+    res.headers()
+        .get("retry-after")?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .map(Duration::from_secs)
+}
+
+/// 元の `.lnnote` を `~/.loilonote/backups/` に保存する
+pub fn backup_note(paths: &Paths, note_id: &str, bytes: &[u8]) -> Result<String> {
     std::fs::create_dir_all(paths.backups())?;
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

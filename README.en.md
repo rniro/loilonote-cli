@@ -74,6 +74,24 @@ LOILONOTE_ALLOW_WRITE=1 loilonote submit 87654321 12345678 3 --send
 
 `submit` without `--send` is a dry run and works in Safe Mode.
 
+### Backups and deletion
+
+- `new` / `append` / `set` / `rename` / `delete` save the original `.lnnote`
+  under `~/.loilonote/backups/` first.
+- `delete` requires `--yes`.
+- It refuses notes that contain cards by other users unless you pass `--force`.
+
+### Privacy
+
+`--redact` masks other people's names in `timeline` / `feed` / `export`
+(e.g. `J***`).
+
+### Being polite to the server
+
+- `429` / `503` are retried (max 2 times) honoring `Retry-After`.
+- Commands that span courses (`unsubmitted` / `recent` / `feed` / `search`)
+  pause 200 ms per course (`LOILONOTE_NO_THROTTLE=1` disables it).
+
 ## Requirements
 
 - Rust 1.75+

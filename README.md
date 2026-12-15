@@ -90,9 +90,8 @@ loilonote submit 87654321 <courseId> 3 --send       # 実際に提出
 > `submit --send` は旧 JS 版と同じ手順ですが、Rust 版での実提出は未検証です。
 > まずドライランと小さいノートで確認してください。
 
-`append` / `set` は `~/.loilonote/backups/` に元の `.lnnote` を保存してから
-`version` を +1 して送ります（楽観的ロック）。
-**`delete` / `rename` はバックアップを取りません**（Safe Mode で既定は無効）。
+書き込みは `~/.loilonote/backups/` に元の `.lnnote` を保存してから行い、
+内容の更新は `version` を +1 して送ります（楽観的ロック）。
 
 ## Safe Mode（既定）
 
@@ -106,6 +105,24 @@ LOILONOTE_ALLOW_WRITE=1 loilonote submit 87654321 12345678 3 --send
 ```
 
 `submit` のドライラン（`--send` なし）は書き込みしないため、Safe Mode でも動きます。
+
+### バックアップと削除
+
+- `new` / `append` / `set` / `rename` / `delete` は、実行前に元の `.lnnote` を
+  `~/.loilonote/backups/` に保存します（`rename` / `delete` も対象）。
+- `delete` は `--yes` が必須です。
+- ノートに他のユーザーのカードが含まれる場合は中止します（`--force` で続行）。
+
+### 個人情報の出力
+
+`--redact` を付けると、`timeline` / `feed` / `export` の他人の名前を伏せます
+（例: `池***`）。
+
+### サーバーへの配慮
+
+- `429` / `503` は `Retry-After` を尊重して最大2回まで再試行します。
+- 授業をまたぐコマンド（`unsubmitted` / `recent` / `feed` / `search`）は
+  1授業ごとに 200ms 待ちます（`LOILONOTE_NO_THROTTLE=1` で無効）。
 
 ## 必要なもの
 

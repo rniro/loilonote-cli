@@ -62,6 +62,8 @@ fn run() -> Result<()> {
     safety::init(&mut args);
     let as_json = args.iter().any(|a| a == "--json");
     args.retain(|a| a != "--json");
+    let redact = args.iter().any(|a| a == "--redact");
+    args.retain(|a| a != "--redact");
 
     let cmd = args.first().cloned().unwrap_or_default();
     let rest = if args.is_empty() {
@@ -180,6 +182,7 @@ fn run() -> Result<()> {
             let cutoff = timeutil::now_unix() - days as i64 * 86_400;
             let mut rows: Vec<(i64, String, String, String, String)> = Vec::new();
             for c in api.list_courses()? {
+                polite_pause();
                 let Ok(list) = api.list_notes(&c.id) else {
                     continue;
                 };
@@ -633,6 +636,7 @@ fn run() -> Result<()> {
                     md.push_str(&format!("## カード {} [{}]\n\n", c.index + 1, c.kind));
                 }
                 if let Some(a) = &c.author {
+                    let a = if redact { redact_name(a) } else { a.clone() };
                     if i18n::is_en() {
                         md.push_str(&format!("- Author: {a}\n"));
                     } else {
@@ -702,6 +706,7 @@ fn run() -> Result<()> {
             let api = Api::new(token::get(&paths, false)?)?;
             let mut rows: Vec<(String, String, serde_json::Value)> = Vec::new();
             for c in api.list_courses()? {
+                polite_pause();
                 let Ok(list) = api.timeline(&c.id, count) else {
                     continue;
                 };
@@ -763,7 +768,11 @@ fn run() -> Result<()> {
                     ts,
                     course,
                     kind,
-                    author,
+                    if redact {
+                        redact_name(author)
+                    } else {
+                        author.to_string()
+                    },
                     if number.is_empty() {
                         String::new()
                     } else {
@@ -801,6 +810,7 @@ fn run() -> Result<()> {
             let now = timeutil::now_unix();
             let mut rows: Vec<(bool, i64, String, serde_json::Value)> = Vec::new();
             for c in api.list_courses()? {
+                polite_pause();
                 let Ok(list) = api.list_submissions(&c.id) else {
                     continue;
                 };
@@ -949,7 +959,11 @@ fn run() -> Result<()> {
                     "{}\t{}\t{}\t{}\t{}\t{}",
                     e.get("timestamp").and_then(|v| v.as_str()).unwrap_or("-"),
                     kind,
-                    author,
+                    if redact {
+                        redact_name(author)
+                    } else {
+                        author.to_string()
+                    },
                     if number.is_empty() {
                         String::new()
                     } else {
@@ -1156,6 +1170,7 @@ fn run() -> Result<()> {
             let api = Api::new(token::get(&paths, false)?)?;
             let mut hit = 0;
             for c in api.list_courses()? {
+                polite_pause();
                 let Ok(list) = api.list_notes(&c.id) else {
                     continue;
                 };
@@ -1201,6 +1216,7 @@ fn run() -> Result<()> {
         // ---------------- 書き込み ----------------
         "new" => {
             need(rest, 2, "loilonote new <courseId> <name> [text...]")?;
+            safety::check_write("ノート作成", "create note")?;
             let api = Api::new(token::get(&paths, false)?)?;
             let me = whoami(&paths, &api)?;
             let course_id = &rest[0];
@@ -1225,35 +1241,48 @@ fn run() -> Result<()> {
         }
 
         "append" => {
-            need(rest, 3, "loilonote append <noteId> <courseId> <text...>")?;
+            need(
+                rest,
+                3,
+                "loilonote append <noteId> <courseId> <text...> [--force]",
+            )?;
+            let force = rest.iter().any(|a| a == "--force");
+            let args: Vec<String> = rest.iter().filter(|a| *a != "--force").cloned().collect();
+            safety::check_write("ノート更新", "update note")?;
             let api = Api::new(token::get(&paths, false)?)?;
             let me = whoami(&paths, &api)?;
-            let note_id = &rest[0];
-            let course_id = &rest[1];
-            let text = rest[2..].join(" ");
+            let note_id = &args[0];
+            let course_id = &args[1];
+            let text = args[2..].join(" ");
             let author = me.id_str().zip(me.name.clone());
             let author_ref = author.as_ref().map(|(id, n)| (id.as_str(), n.as_str()));
-            let backup = api.update_note(note_id, course_id, &paths, |body| {
-                let data = body
-                    .get_mut("data")
-                    .and_then(|d| d.as_object_mut())
-                    .ok_or_else(|| {
-                        anyhow!(i18n::pick("body.data がありません", "body.data is missing"))
-                    })?;
-                let frames = data
-                    .entry("frames")
-                    .or_insert_with(|| json!([]))
-                    .as_array_mut()
-                    .ok_or_else(|| {
-                        anyhow!(i18n::pick(
-                            "frames が配列ではありません",
-                            "frames is not an array"
-                        ))
-                    })?;
-                let index = frames.len();
-                frames.push(note::make_card(&text, "title", author_ref, index));
-                Ok(())
-            })?;
+            let backup = api.update_note(
+                note_id,
+                course_id,
+                &paths,
+                force,
+                |body: &mut serde_json::Value| {
+                    let data = body
+                        .get_mut("data")
+                        .and_then(|d| d.as_object_mut())
+                        .ok_or_else(|| {
+                            anyhow!(i18n::pick("body.data がありません", "body.data is missing"))
+                        })?;
+                    let frames = data
+                        .entry("frames")
+                        .or_insert_with(|| json!([]))
+                        .as_array_mut()
+                        .ok_or_else(|| {
+                            anyhow!(i18n::pick(
+                                "frames が配列ではありません",
+                                "frames is not an array"
+                            ))
+                        })?;
+                    let index = frames.len();
+                    frames.push(note::make_card(&text, "title", author_ref, index));
+                    Ok(())
+                },
+            )?;
             say!("カードを追加しました: \"{text}\"", "Card added: \"{text}\"");
             say!("  バックアップ: {backup}", "  Backup: {backup}");
         }
@@ -1262,8 +1291,12 @@ fn run() -> Result<()> {
             need(
                 rest,
                 4,
-                "loilonote set <noteId> <courseId> <index> <text...>",
+                "loilonote set <noteId> <courseId> <index> <text...> [--force]",
             )?;
+            let force = rest.iter().any(|a| a == "--force");
+            let args: Vec<String> = rest.iter().filter(|a| *a != "--force").cloned().collect();
+            let rest = &args[..];
+            safety::check_write("ノート更新", "update note")?;
             let index: usize = rest[2].parse().map_err(|_| {
                 anyhow!(format!(
                     "{}{}",
@@ -1275,52 +1308,58 @@ fn run() -> Result<()> {
             let note_id = &rest[0];
             let course_id = &rest[1];
             let text = rest[3..].join(" ");
-            let backup = api.update_note(note_id, course_id, &paths, |body| {
-                let frames = body
-                    .get_mut("data")
-                    .and_then(|d| d.get_mut("frames"))
-                    .and_then(|f| f.as_array_mut())
-                    .ok_or_else(|| {
-                        anyhow!(i18n::pick("frames がありません", "frames is missing"))
+            let backup = api.update_note(
+                note_id,
+                course_id,
+                &paths,
+                force,
+                |body: &mut serde_json::Value| {
+                    let frames = body
+                        .get_mut("data")
+                        .and_then(|d| d.get_mut("frames"))
+                        .and_then(|f| f.as_array_mut())
+                        .ok_or_else(|| {
+                            anyhow!(i18n::pick("frames がありません", "frames is missing"))
+                        })?;
+                    let total = frames.len();
+                    let f = frames.get_mut(index).ok_or_else(|| {
+                        anyhow!(if i18n::is_en() {
+                            format!("Card {index} does not exist ({total} cards)")
+                        } else {
+                            format!("カード {index} がありません（全 {total} 枚）")
+                        })
                     })?;
-                let total = frames.len();
-                let f = frames.get_mut(index).ok_or_else(|| {
-                    anyhow!(if i18n::is_en() {
-                        format!("Card {index} does not exist ({total} cards)")
-                    } else {
-                        format!("カード {index} がありません（全 {total} 枚）")
-                    })
-                })?;
-                let gadgets = f
-                    .as_object_mut()
-                    .ok_or_else(|| {
+                    let gadgets = f
+                        .as_object_mut()
+                        .ok_or_else(|| {
+                            anyhow!(i18n::pick(
+                                "カードがオブジェクトではありません",
+                                "card is not an object"
+                            ))
+                        })?
+                        .entry("gadgets")
+                        .or_insert_with(|| json!({}));
+                    let g = gadgets.as_object_mut().ok_or_else(|| {
                         anyhow!(i18n::pick(
-                            "カードがオブジェクトではありません",
-                            "card is not an object"
+                            "gadgets がオブジェクトではありません",
+                            "gadgets is not an object"
                         ))
-                    })?
-                    .entry("gadgets")
-                    .or_insert_with(|| json!({}));
-                let g = gadgets.as_object_mut().ok_or_else(|| {
-                    anyhow!(i18n::pick(
-                        "gadgets がオブジェクトではありません",
-                        "gadgets is not an object"
-                    ))
-                })?;
-                let title = g
-                    .entry("title")
-                    .or_insert_with(|| json!({ "attributes": [] }));
-                title
-                    .as_object_mut()
-                    .ok_or_else(|| {
-                        anyhow!(i18n::pick(
-                            "title がオブジェクトではありません",
-                            "title is not an object"
-                        ))
-                    })?
-                    .insert("text".into(), json!(text));
-                Ok(())
-            })?;
+                    })?;
+                    let title = g
+                        .entry("title")
+                        .or_insert_with(|| json!({ "attributes": [] }));
+                    title
+                        .as_object_mut()
+                        .ok_or_else(|| {
+                            anyhow!(i18n::pick(
+                                "title がオブジェクトではありません",
+                                "title is not an object"
+                            ))
+                        })?
+                        .insert("text".into(), json!(text));
+                    Ok(())
+                },
+            )?;
             say!(
                 "カード {index} を書き換えました: \"{text}\"",
                 "Card {index} updated: \"{text}\""
@@ -1329,18 +1368,45 @@ fn run() -> Result<()> {
         }
 
         "rename" => {
-            need(rest, 2, "loilonote rename <noteId> <newName...>")?;
+            need(rest, 2, "loilonote rename <noteId> <newName...> [--force]")?;
+            let force = rest.iter().any(|a| a == "--force");
+            let args: Vec<String> = rest.iter().filter(|a| *a != "--force").cloned().collect();
+            safety::check_write("名前変更", "rename")?;
             let api = Api::new(token::get(&paths, false)?)?;
-            let name = rest[1..].join(" ");
-            api.rename(&rest[0], &name)?;
-            say!("名前を変更しました: {name}", "Renamed: {name}");
+            let raw = api.download_note_raw(&args[0])?;
+            let parsed = note::parse_note(&raw)?;
+            api::check_authors(&paths, &api, &parsed.body, force)?;
+            let backup = api::backup_note(&paths, &args[0], &raw)?;
+            let name = args[1..].join(" ");
+            api.rename(&args[0], &name)?;
+            say!(
+                "名前を変更しました: {name}（バックアップ: {backup}）",
+                "Renamed: {name} (backup: {backup})"
+            );
         }
 
         "delete" => {
-            need(rest, 1, "loilonote delete <noteId>")?;
+            need(rest, 1, "loilonote delete <noteId> --yes [--force]")?;
+            let yes = rest.iter().any(|a| a == "--yes");
+            let force = rest.iter().any(|a| a == "--force");
+            if !yes {
+                fail!(
+                    "削除は取り消せません。--yes を付けてください（実行前にバックアップします）",
+                    "Deleting cannot be undone. Add --yes (a backup is saved first)"
+                );
+            }
+            safety::check_write("ノート削除", "delete")?;
             let api = Api::new(token::get(&paths, false)?)?;
+            let raw = api.download_note_raw(&rest[0])?;
+            let parsed = note::parse_note(&raw)?;
+            api::check_authors(&paths, &api, &parsed.body, force)?;
+            let backup = api::backup_note(&paths, &rest[0], &raw)?;
             api.delete(&rest[0])?;
-            say!("削除しました: {}", "Deleted: {}", rest[0]);
+            say!(
+                "削除しました: {}（バックアップ: {backup}）",
+                "Deleted: {} (backup: {backup})",
+                rest[0]
+            );
         }
 
         other => {
@@ -1640,6 +1706,26 @@ fn unwrap_body(body: serde_json::Value) -> serde_json::Value {
     }
 }
 
+/// 授業をまたぐ連続リクエストの間隔（LOILONOTE_NO_THROTTLE=1 で無効）
+fn polite_pause() {
+    if std::env::var("LOILONOTE_NO_THROTTLE")
+        .map(|v| v == "1")
+        .unwrap_or(false)
+    {
+        return;
+    }
+    std::thread::sleep(std::time::Duration::from_millis(200));
+}
+
+/// 名前を「池***」のように伏せる
+fn redact_name(s: &str) -> String {
+    let mut it = s.chars();
+    match it.next() {
+        Some(c) => format!("{c}{}", "*".repeat(it.count().max(1))),
+        None => String::new(),
+    }
+}
+
 fn truncate(s: &str, max: usize) -> String {
     let mut out: String = s.chars().take(max).collect();
     if s.chars().count() > max {
@@ -1783,13 +1869,15 @@ fn print_help() {
 
 安全設定:
   --allow-write                              書き込み・削除・提出を許可（既定は Safe Mode）
+  --redact                                   他人の名前を伏せる（timeline / feed / export）
+  --force                                    共有ノートなど他人のカードを含む場合も続行
 
 書き込み:
   loilonote new <courseId> <name> [text...]           新規ノート
   loilonote append <noteId> <courseId> <text...>      カードを追加
   loilonote set <noteId> <courseId> <index> <text...> カードを書き換え
-  loilonote rename <noteId> <newName...>              名前変更
-  loilonote delete <noteId>                           削除（危険）
+  loilonote rename <noteId> <newName...>              名前変更（バックアップあり）
+  loilonote delete <noteId> --yes                    削除（危険・バックアップあり）
 
 認証:
   loilonote login      ブラウザでログイン
@@ -1848,13 +1936,15 @@ Inspect notes:
 
 Safety:
   --allow-write  Allow write/delete/submit (Safe Mode is the default)
+  --redact       Mask other people's names (timeline / feed / export)
+  --force        Proceed even on shared notes with cards by other users
 
 Write:
   loilonote new <courseId> <name> [text...]           Create a note
   loilonote append <noteId> <courseId> <text...>      Append a card
   loilonote set <noteId> <courseId> <index> <text...> Rewrite a card
-  loilonote rename <noteId> <newName...>              Rename a note
-  loilonote delete <noteId>                           Delete (dangerous)
+  loilonote rename <noteId> <newName...>              Rename (keeps a backup)
+  loilonote delete <noteId> --yes                     Delete (dangerous, keeps a backup)
 
 Auth:
   loilonote login      Sign in with a browser
@@ -1896,6 +1986,13 @@ mod tests {
         let args = vec!["--days=7".to_string(), "--limit".into(), "5".into()];
         let (days, limit) = parse_days_limit(&args).unwrap();
         assert_eq!((days, limit), (Some(7), Some(5)));
+    }
+
+    #[test]
+    fn redacts_names() {
+        assert_eq!(redact_name("池田慶泰"), "池***");
+        assert_eq!(redact_name("John Smith"), "J*********");
+        assert_eq!(redact_name(""), "");
     }
 
     #[test]
