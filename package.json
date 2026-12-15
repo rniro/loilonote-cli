@@ -1,6 +1,6 @@
 {
   "name": "loilonote-cli",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Unofficial LoiLoNote School CLI (Rust binary, npm wrapper)",
   "license": "MIT",
   "bin": {

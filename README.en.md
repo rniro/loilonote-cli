@@ -17,7 +17,7 @@ Read and write courses, notes and cards from a terminal.
 | `loilonote login` | Sign in with a browser (Google / LoiLoNote ID / Microsoft) |
 | `loilonote courses` | List courses |
 | `loilonote notes <courseId> [--days N] [--limit N]` | List notes (filter by recency) |
-| `loilonote read <noteId>` | Show card text |
+| `loilonote read <noteId> [--limit N] [--range A-B]` | Show card text |
 | `loilonote search <keyword>` | Search note names |
 | `loilonote whoami` | Show your account |
 | `loilonote unsubmitted` | All unsubmitted assignments |

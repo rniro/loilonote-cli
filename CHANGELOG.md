@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0
+## 0.4.0
 
 - `delete` / `rename` も実行前に `.lnnote` をバックアップ
 - `delete` は `--yes` 必須
@@ -9,6 +9,8 @@
 - 授業をまたぐコマンドは 1 授業ごとに 200ms 待機
 - `--redact`: `timeline` / `feed` / `export` で他人の名前を伏せる
 - Safe Mode の判定を各コマンドの入口にも追加（ブラウザを起動せず即エラー）
+- `diff <a> <b> [--text] [--json]`: ノート同士の差分（ファイル / ノートID）
+- `read` / `open` に `--limit N` / `--range A-B`（1始まり）
 
 ## 0.2.0 — 2026-12-14
 

@@ -16,7 +16,7 @@
 | `loilonote login` | ブラウザを開いてログイン（Google / ロイロID / Microsoft） |
 | `loilonote courses` | 授業一覧 |
 | `loilonote notes <courseId> [--days N] [--limit N]` | ノート一覧（直近 N 日に絞れる） |
-| `loilonote read <noteId>` | カードの本文を表示 |
+| `loilonote read <noteId> [--limit N] [--range A-B]` | カードの本文を表示 |
 | `loilonote search <keyword>` | ノート名を検索 |
 | `loilonote whoami` | 自分の情報 |
 | `loilonote unsubmitted` | 全授業の未提出（期限切れも表示） |

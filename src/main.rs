@@ -241,7 +241,8 @@ fn run() -> Result<()> {
         }
 
         "read" => {
-            need(rest, 1, "loilonote read <noteId>")?;
+            need(rest, 1, "loilonote read <noteId> [--limit N] [--range A-B]")?;
+            let range = parse_card_range(&rest[1..])?;
             let api = Api::new(token::get(&paths, false)?)?;
             let note = api.download_note(&rest[0])?;
             if as_json {
@@ -251,7 +252,7 @@ fn run() -> Result<()> {
                 );
                 return Ok(());
             }
-            print_cards(&note.body, &rest[0], &note.version);
+            print_cards(&note.body, &rest[0], &note.version, range);
         }
 
         // ノートの中身をそのまま調べる
@@ -888,7 +889,12 @@ fn run() -> Result<()> {
         }
 
         "open" => {
-            need(rest, 1, "loilonote open <file.lnnote> [--inspect]")?;
+            need(
+                rest,
+                1,
+                "loilonote open <file.lnnote> [--inspect] [--limit N]",
+            )?;
+            let range = parse_card_range(&rest[1..])?;
             let raw = std::fs::read(&rest[0])?;
             let parsed = note::parse_note(&raw)?;
             let body = parsed
@@ -899,7 +905,7 @@ fn run() -> Result<()> {
             if rest.iter().any(|a| a == "--inspect") {
                 inspect_note(&rest[0], raw.len(), &parsed);
             } else {
-                print_cards(&body, &rest[0], &parsed.version);
+                print_cards(&body, &rest[0], &parsed.version, range);
             }
         }
 
@@ -1100,7 +1106,7 @@ fn run() -> Result<()> {
                 );
                 return Ok(());
             }
-            print_cards(&body, &rest[0], &parsed.version);
+            print_cards(&body, &rest[0], &parsed.version, None);
         }
 
         // ---------------- 提出用 .lnfragment ----------------
@@ -1519,16 +1525,38 @@ fn run() -> Result<()> {
     Ok(())
 }
 
-fn print_cards(body: &serde_json::Value, label: &str, version: &str) {
+fn print_cards(
+    body: &serde_json::Value,
+    label: &str,
+    version: &str,
+    range: Option<(usize, usize)>,
+) {
     let cards = cards_of(body);
-    say!(
-        "ノート {}（version {}）— {} カード",
-        "Note {} (version {}) — {} cards",
-        label,
-        version,
-        cards.len()
-    );
-    for c in &cards {
+    let total = cards.len();
+    let (from, to) = range.unwrap_or((0, total));
+    let shown = cards.iter().filter(|c| c.index >= from && c.index < to);
+    let shown_count = shown.clone().count();
+    if range.is_some() {
+        say!(
+            "ノート {}（version {}）— {}/{} カード（{}〜{}）",
+            "Note {} (version {}) — {}/{} cards ({}..{})",
+            label,
+            version,
+            shown_count,
+            total,
+            from + 1,
+            to.min(total)
+        );
+    } else {
+        say!(
+            "ノート {}（version {}）— {} カード",
+            "Note {} (version {}) — {} cards",
+            label,
+            version,
+            total
+        );
+    }
+    for c in cards.iter().filter(|c| c.index >= from && c.index < to) {
         say!(
             "\n──── カード {}/{} [{}]{}",
             "\n──── Card {}/{} [{}]{}",
@@ -1817,6 +1845,50 @@ fn unwrap_body(body: serde_json::Value) -> serde_json::Value {
     }
 }
 
+/// `--limit N` または `--range A-B`（1始まり・両端含む）を読む
+fn parse_card_range(args: &[String]) -> Result<Option<(usize, usize)>> {
+    let mut range = None;
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--limit" && i + 1 < args.len() {
+            let n: usize = parse_num(&args[i + 1], "--limit")?;
+            range = Some((0, n));
+            i += 2;
+        } else if let Some(v) = args[i].strip_prefix("--limit=") {
+            range = Some((0, parse_num(v, "--limit")?));
+            i += 1;
+        } else if args[i] == "--range" && i + 1 < args.len() {
+            range = Some(parse_range(&args[i + 1])?);
+            i += 2;
+        } else if let Some(v) = args[i].strip_prefix("--range=") {
+            range = Some(parse_range(v)?);
+            i += 1;
+        } else {
+            fail!(
+                "不明な引数: {}（--limit / --range）",
+                "Unknown argument: {} (--limit / --range)",
+                args[i]
+            );
+        }
+    }
+    Ok(range)
+}
+
+fn parse_range(s: &str) -> Result<(usize, usize)> {
+    let (a, b) = s.split_once('-').ok_or_else(|| {
+        anyhow!(i18n::pick("--range は A-B の形: ", "--range must be A-B: ").to_string() + s)
+    })?;
+    let a: usize = parse_num(a, "--range")?;
+    let b: usize = parse_num(b, "--range")?;
+    if a == 0 || b < a {
+        fail!(
+            "--range は 1 始まりで A<=B にしてください: {s}",
+            "--range is 1-based and needs A<=B: {s}"
+        );
+    }
+    Ok((a - 1, b))
+}
+
 /// 授業をまたぐ連続リクエストの間隔（LOILONOTE_NO_THROTTLE=1 で無効）
 fn polite_pause() {
     if std::env::var("LOILONOTE_NO_THROTTLE")
@@ -1947,7 +2019,7 @@ fn print_help() {
 読み取り:
   loilonote courses [--json]                 授業一覧
   loilonote notes <courseId> [--days N] [--limit N] [--json]  ノート一覧
-  loilonote read <noteId> [--json]           カード本文
+  loilonote read <noteId> [--json] [--limit N] [--range A-B]  カード本文
   loilonote search <keyword>                 ノート名を検索
   loilonote whoami [--json]                  自分の情報
 
@@ -2099,6 +2171,17 @@ mod tests {
         let args = vec!["--days=7".to_string(), "--limit".into(), "5".into()];
         let (days, limit) = parse_days_limit(&args).unwrap();
         assert_eq!((days, limit), (Some(7), Some(5)));
+    }
+
+    #[test]
+    fn parses_card_ranges() {
+        assert_eq!(parse_range("2-5").unwrap(), (1, 5));
+        assert!(parse_range("0-3").is_err());
+        assert!(parse_range("5-2").is_err());
+        assert!(parse_range("x").is_err());
+        let args = vec!["--limit".to_string(), "10".into()];
+        assert_eq!(parse_card_range(&args).unwrap(), Some((0, 10)));
+        assert_eq!(parse_card_range(&[]).unwrap(), None);
     }
 
     #[test]
