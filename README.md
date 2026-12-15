@@ -44,6 +44,7 @@
 | `loilonote new <courseId> <name> [text...]` | ノートを新規作成（text ごとにカード） |
 | `loilonote append <noteId> <courseId> <text...>` | カードを追加 |
 | `loilonote set <noteId> <courseId> <index> <text...>` | カードの本文を書き換え |
+| `loilonote restore <backup> <noteId> [courseId]` | バックアップから復元 |
 | `loilonote rename <noteId> <newName...>` | ノート名を変更 |
 | `loilonote delete <noteId>` | ノートを削除（危険） |
 

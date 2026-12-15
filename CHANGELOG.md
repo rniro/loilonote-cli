@@ -1,5 +1,10 @@
 # Changelog
 
+## 未リリース
+
+- `restore <backup.lnnote> <noteId> [courseId]`: バックアップから復元
+  （復元前の状態もバックアップし、`diff` で確認できる）
+
 ## 0.4.0
 
 - `delete` / `rename` も実行前に `.lnnote` をバックアップ

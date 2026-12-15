@@ -1514,6 +1514,36 @@ fn run() -> Result<()> {
             );
         }
 
+        "restore" => {
+            need(
+                rest,
+                2,
+                "loilonote restore <backup.lnnote> <noteId> [courseId] [--force]",
+            )?;
+            let force = rest.iter().any(|a| a == "--force");
+            let args: Vec<String> = rest.iter().filter(|a| *a != "--force").cloned().collect();
+            let raw = std::fs::read(&args[0])?;
+            let backup = note::parse_note(&raw)?;
+            let course_id = args.get(2).cloned().unwrap_or_default();
+            let saved = backup.body.clone();
+
+            let api = Api::new(token::get(&paths, false)?)?;
+            let pre = api.update_note(&args[1], &course_id, &paths, force, |body| {
+                *body = saved.clone();
+                Ok(())
+            })?;
+            say!(
+                "復元しました: {}（復元前のバックアップ: {pre}）",
+                "Restored: {} (backup of the previous state: {pre})",
+                args[0]
+            );
+            say!(
+                "  確認: loilonote diff {pre} {}",
+                "  Check: loilonote diff {pre} {}",
+                args[1]
+            );
+        }
+
         other => {
             fail!(
                 "不明なコマンド: {other}（--help を参照）",
@@ -2060,6 +2090,7 @@ fn print_help() {
   loilonote new <courseId> <name> [text...]           新規ノート
   loilonote append <noteId> <courseId> <text...>      カードを追加
   loilonote set <noteId> <courseId> <index> <text...> カードを書き換え
+  loilonote restore <backup> <noteId> [courseId]     バックアップから復元
   loilonote rename <noteId> <newName...>              名前変更（バックアップあり）
   loilonote delete <noteId> --yes                    削除（危険・バックアップあり）
 
@@ -2128,6 +2159,7 @@ Write:
   loilonote new <courseId> <name> [text...]           Create a note
   loilonote append <noteId> <courseId> <text...>      Append a card
   loilonote set <noteId> <courseId> <index> <text...> Rewrite a card
+  loilonote restore <backup> <noteId> [courseId]     Restore from a backup
   loilonote rename <noteId> <newName...>              Rename (keeps a backup)
   loilonote delete <noteId> --yes                     Delete (dangerous, keeps a backup)
 

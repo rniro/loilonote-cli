@@ -45,6 +45,7 @@ Read and write courses, notes and cards from a terminal.
 | `loilonote new <courseId> <name> [text...]` | Create a note |
 | `loilonote append <noteId> <courseId> <text...>` | Append a card |
 | `loilonote set <noteId> <courseId> <index> <text...>` | Rewrite a card |
+| `loilonote restore <backup> <noteId> [courseId]` | Restore from a backup |
 | `loilonote rename <noteId> <newName...>` | Rename a note |
 | `loilonote delete <noteId>` | Delete a note (dangerous) |
 
