@@ -19,7 +19,7 @@ jobs:
         include:
           # macOS arm64 の hosted runner は混雑で取れないことがあるため、
           # darwin は1ジョブで x64 と arm64 の両方をビルドする
-          - os: macos-latest
+          - os: macos-15-intel
             name: darwin
             rust_targets: x86_64-apple-darwin,aarch64-apple-darwin
             pairs: x86_64-apple-darwin:loilonote-darwin-x64 aarch64-apple-darwin:loilonote-darwin-arm64
