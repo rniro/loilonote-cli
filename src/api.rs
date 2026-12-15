@@ -520,20 +520,9 @@ pub struct MaterialNode {
     pub children: Vec<MaterialNode>,
 }
 
-/// ノートに他のユーザーのカードが含まれていないか確認する。
-///
-/// - 複数の作者がいるノートは `--force` がない限り拒否
-/// - 自分のIDが分かる場合は、単一作者でも自分以外なら拒否
-pub fn check_authors(
-    paths: &Paths,
-    api: &Api,
-    body: &serde_json::Value,
-    force: bool,
-) -> Result<()> {
-    if force {
-        return Ok(());
-    }
-    let mut authors: std::collections::BTreeMap<String, String> = Default::default();
+/// カードの作者 `{id: name}` を集める
+pub fn author_ids(body: &Value) -> std::collections::BTreeMap<String, String> {
+    let mut authors = std::collections::BTreeMap::new();
     for f in body
         .pointer("/data/frames")
         .and_then(|v| v.as_array())
@@ -555,6 +544,23 @@ pub fn check_authors(
             .to_string();
         authors.insert(id, name);
     }
+    authors
+}
+
+/// ノートに他のユーザーのカードが含まれていないか確認する。
+///
+/// - 複数の作者がいるノートは `--force` がない限り拒否
+/// - 自分のIDが分かる場合は、単一作者でも自分以外なら拒否
+pub fn check_authors(
+    paths: &Paths,
+    api: &Api,
+    body: &serde_json::Value,
+    force: bool,
+) -> Result<()> {
+    if force {
+        return Ok(());
+    }
+    let authors = author_ids(body);
 
     let me = whoami_quiet(paths, api);
     if authors.len() > 1 {
@@ -579,9 +585,9 @@ pub fn check_authors(
     Ok(())
 }
 
-/// 自分（ユーザー名）を取得できれば返す。失敗しても止めない。
+/// 自分（ユーザー名）を取得できれば返す。ブラウザは起動しない。
 fn whoami_quiet(paths: &Paths, api: &Api) -> Option<String> {
-    let cookies = auth::cookies_for_api(paths).ok()?;
+    let cookies = auth::saved_cookie_header(paths)?;
     let me = api.whoami(&cookies).ok()??;
     me.name.or(me.username)
 }
@@ -713,4 +719,24 @@ pub fn note_json(note: &Note, note_id: &str) -> Value {
             })),
         })).collect::<Vec<_>>(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn collects_author_ids() {
+        let body = json!({ "data": { "frames": [
+            { "metadata": { "author": { "id": 1, "name": "A" } } },
+            { "metadata": { "author": { "id": "2", "name": "B" } } },
+            { "metadata": { "author": { "id": 1, "name": "A" } } },
+            { "gadgets": {} }
+        ]}});
+        let a = author_ids(&body);
+        assert_eq!(a.len(), 2);
+        assert_eq!(a.get("1").map(String::as_str), Some("A"));
+        assert_eq!(a.get("2").map(String::as_str), Some("B"));
+    }
 }

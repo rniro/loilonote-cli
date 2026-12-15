@@ -26,6 +26,7 @@ mod api;
 mod auth;
 mod browser;
 mod config;
+mod diff;
 mod i18n;
 mod note;
 mod png;
@@ -785,6 +786,104 @@ fn run() -> Result<()> {
                     },
                     truncate(message, 50)
                 );
+            }
+        }
+
+        "diff" => {
+            need(rest, 2, "loilonote diff <a> <b> [--text] [--json]")?;
+            let with_text = rest.iter().any(|a| a == "--text");
+            let (label_a, body_a, ver_a) = load_note_source(&paths, &rest[0])?;
+            let (label_b, body_b, ver_b) = load_note_source(&paths, &rest[1])?;
+            let fa = diff::frames_of(&body_a);
+            let fb = diff::frames_of(&body_b);
+            let changes = diff::diff_frames(&fa, &fb);
+            let ca = cards_of(&body_a);
+            let cb = cards_of(&body_b);
+            let count = |st: diff::Status| changes.iter().filter(|c| c.status == st).count();
+
+            if as_json {
+                let arr: Vec<_> = changes
+                    .iter()
+                    .map(|c| {
+                        let text = |cards: &[note::Card], i: Option<usize>| {
+                            i.and_then(|i| cards.get(i))
+                                .map(|c| c.texts.join("\n"))
+                                .unwrap_or_default()
+                        };
+                        json!({
+                            "id": c.id,
+                            "status": match c.status {
+                                diff::Status::Added => "added",
+                                diff::Status::Removed => "removed",
+                                diff::Status::Changed => "changed",
+                            },
+                            "oldIndex": c.old_index,
+                            "newIndex": c.new_index,
+                            "oldText": text(&ca, c.old_index),
+                            "newText": text(&cb, c.new_index),
+                        })
+                    })
+                    .collect();
+                println!("{}", serde_json::to_string_pretty(&arr)?);
+                return Ok(());
+            }
+
+            say!(
+                "比較: {label_a} → {label_b}",
+                "Compare: {label_a} -> {label_b}"
+            );
+            say!(
+                "バージョン: {ver_a} → {ver_b} / カード: {} → {}（+{} / -{} / 変更 {}）",
+                "Version: {ver_a} -> {ver_b} / cards: {} -> {} (+{} / -{} / changed {})",
+                fa.len(),
+                fb.len(),
+                count(diff::Status::Added),
+                count(diff::Status::Removed),
+                count(diff::Status::Changed)
+            );
+            if changes.is_empty() {
+                say!("差分はありません", "No differences");
+            }
+            for c in &changes {
+                let (tag_ja, tag_en) = match c.status {
+                    diff::Status::Added => ("追加", "added"),
+                    diff::Status::Removed => ("削除", "removed"),
+                    diff::Status::Changed => ("変更", "changed"),
+                };
+                let card = c
+                    .new_index
+                    .and_then(|i| cb.get(i))
+                    .or_else(|| c.old_index.and_then(|i| ca.get(i)));
+                let kind = card.map(|c| c.kind.as_str()).unwrap_or("?");
+                let idx = c.new_index.or(c.old_index).unwrap_or(0) + 1;
+                let summary = card
+                    .and_then(|c| {
+                        c.texts
+                            .first()
+                            .map(|t| truncate(t, 60))
+                            .or_else(|| c.detail.clone())
+                    })
+                    .unwrap_or_default();
+                say!(
+                    "[{tag_ja}] #{idx} {kind} {summary}",
+                    "[{tag_en}] #{idx} {kind} {summary}"
+                );
+                if with_text && c.status == diff::Status::Changed {
+                    if let Some(o) = c.old_index.and_then(|i| ca.get(i)) {
+                        for t in &o.texts {
+                            for line in t.lines() {
+                                println!("- {line}");
+                            }
+                        }
+                    }
+                    if let Some(n) = c.new_index.and_then(|i| cb.get(i)) {
+                        for t in &n.texts {
+                            for line in t.lines() {
+                                println!("+ {line}");
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -1699,6 +1798,18 @@ fn safe_name(name: &str, fallback: &str) -> String {
     }
 }
 
+/// ファイルパスかノートIDから body を読む（.lnfragment は entire_body を展開）
+fn load_note_source(paths: &Paths, src: &str) -> Result<(String, serde_json::Value, String)> {
+    let note = if std::path::Path::new(src).exists() {
+        note::parse_note(&std::fs::read(src)?)?
+    } else {
+        let api = Api::new(token::get(paths, false)?)?;
+        api.download_note(src)?
+    };
+    let body = unwrap_body(note.body);
+    Ok((src.to_string(), body, note.version))
+}
+
 fn unwrap_body(body: serde_json::Value) -> serde_json::Value {
     match body.get("entire_body").cloned() {
         Some(inner) => inner,
@@ -1859,6 +1970,7 @@ fn print_help() {
   loilonote dump <noteId> [--out file]       .lnnote を保存
   loilonote open <file> [--inspect]          ローカルの .lnnote / .lnfragment を表示
   loilonote find <noteId> <keyword>          カード本文を検索
+  loilonote diff <a> <b> [--text]           ノート同士の差分（ファイル / ID）
   loilonote assets <noteId> [--json]         カード内のファイル一覧
   loilonote asset <noteId> <index> [--out f] ファイルを保存（index は 0 始まり）
   loilonote asset <noteId> --all [--out-dir d] 全ファイルを保存
@@ -1926,6 +2038,7 @@ Inspect notes:
   loilonote dump <noteId> [--out file]       Save .lnnote
   loilonote open <file> [--inspect]          Open a local .lnnote / .lnfragment
   loilonote find <noteId> <keyword>          Search card text
+  loilonote diff <a> <b> [--text]           Diff two notes (file / ID)
   loilonote assets <noteId> [--json]         List files inside cards
   loilonote asset <noteId> <index> [--out f] Save one file (0-based index)
   loilonote asset <noteId> --all [--out-dir d]  Save all files

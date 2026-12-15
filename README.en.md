@@ -31,6 +31,7 @@ Read and write courses, notes and cards from a terminal.
 | `loilonote dump <noteId> [--out file]` | Save `.lnnote` |
 | `loilonote open <file>` | Open a local `.lnnote` / `.lnfragment` |
 | `loilonote find <noteId> <keyword>` | Search card text |
+| `loilonote diff <a> <b>` | Diff two notes (file / note ID, `--text`) |
 | `loilonote assets <noteId>` | List files inside cards |
 | `loilonote asset <noteId> <index>` | Save one file (0-based index) |
 | `loilonote asset <noteId> --all` | Save every file in the note |

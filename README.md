@@ -29,6 +29,7 @@
 | `loilonote dump <noteId> [--out file]` | `.lnnote` を保存 |
 | `loilonote open <file>` | ローカルの `.lnnote` / `.lnfragment` を表示 |
 | `loilonote find <noteId> <keyword>` | カード本文を検索 |
+| `loilonote diff <a> <b>` | ノート同士の差分（ファイル / ノートID、`--text`） |
 | `loilonote assets <noteId>` | カード内のファイル（PDF・画像）一覧 |
 | `loilonote asset <noteId> <index>` | カードのファイルを保存（index は 0 始まり） |
 | `loilonote asset <noteId> --all` | ノート内の全ファイルを保存 |
@@ -61,6 +62,7 @@ loilonote body 87654321            # body 全体を JSON で
 loilonote open 87654321.lnnote     # 手元のファイルを表示
 loilonote doc 275081815            # 資料（.lnfragment）のカード
 loilonote find 87654321 キーワード  # カード本文を検索
+loilonote diff ~/.loilonote/backups/87654321-1.lnnote 87654321  # バックアップとの差分
 loilonote assets 87654321          # PDF などの一覧（index / 拡張子 / 説明 / remote_id）
 loilonote asset 87654321 1         # 2 番目のカードの PDF を保存
 loilonote asset 87654321 --all     # ノート内の全 PDF・画像を保存

@@ -340,6 +340,16 @@ pub fn status(paths: &Paths) -> Result<bool> {
     }
 }
 
+/// 保存済み Cookie だけを使う（ブラウザは起動しない）
+pub fn saved_cookie_header(paths: &Paths) -> Option<String> {
+    let h = cookie_header(&load_cookies(paths));
+    if h.is_empty() {
+        None
+    } else {
+        Some(h)
+    }
+}
+
 /// whoami 用の Cookie ヘッダ（保存済み → プロファイルから再取得して保存）
 pub fn cookies_for_api(paths: &Paths) -> Result<String> {
     let saved = cookie_header(&load_cookies(paths));
