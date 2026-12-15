@@ -574,22 +574,24 @@ pub fn check_authors(
             "This note contains cards by other users: {list}. Add --force to modify it"
         );
     }
-    if let (Some(me), Some((id, name))) = (me, authors.iter().next()) {
-        if *id != me {
+    if let (Some((me_id, me_name)), Some((id, name))) = (me, authors.iter().next()) {
+        if *id != me_id {
             fail!(
-                "自分（{me}）のノートではありません: {name}({id})。変更するには --force を付けてください",
-                "This note does not belong to you ({me}): {name}({id}). Add --force to modify it"
+                "自分（{me_name}）のノートではありません: {name}({id})。変更するには --force を付けてください",
+                "This note does not belong to you ({me_name}): {name}({id}). Add --force to modify it"
             );
         }
     }
     Ok(())
 }
 
-/// 自分（ユーザー名）を取得できれば返す。ブラウザは起動しない。
-fn whoami_quiet(paths: &Paths, api: &Api) -> Option<String> {
+/// 自分（ユーザーID・名前）を取得できれば返す。ブラウザは起動しない。
+fn whoami_quiet(paths: &Paths, api: &Api) -> Option<(String, String)> {
     let cookies = auth::saved_cookie_header(paths)?;
     let me = api.whoami(&cookies).ok()??;
-    me.name.or(me.username)
+    let id = me.id_str()?;
+    let name = me.name.or(me.username).unwrap_or_default();
+    Some((id, name))
 }
 
 /// `Retry-After`（秒）を読む

@@ -43,14 +43,12 @@ pub fn refresh_with_method(paths: &Paths) -> Result<(String, RefreshMethod)> {
     let mut b = Browser::launch(&paths.profile(), true)?;
     let result = (|| -> Result<(String, RefreshMethod)> {
         b.navigate(APP_URL)?;
-        let tk = b
-            .wait_for_token(Duration::from_secs(60), verify_token)?
-            .ok_or_else(|| {
-                anyhow!(crate::i18n::pick(
-                    "auth_token を取得できませんでした。`loilonote login` でログインし直してください",
-                    "Could not obtain auth_token. Run `loilonote login` again."
-                ))
-            })?;
+        let tk = wait_token(&mut b, paths, Duration::from_secs(60))?.ok_or_else(|| {
+            anyhow!(crate::i18n::pick(
+                "auth_token を取得できませんでした。`loilonote login` でログインし直してください",
+                "Could not obtain auth_token. Run `loilonote login` again."
+            ))
+        })?;
         token::save(paths, &tk)?;
         let cookies = b.cookies(&["https://n.loilo.tv", "https://loilonote.app"])?;
         save_cookies(paths, &cookies)?;
@@ -60,6 +58,32 @@ pub fn refresh_with_method(paths: &Paths) -> Result<(String, RefreshMethod)> {
     result
 }
 
+/// ネットワークイベントを（最大 5 秒ずつ）待ちつつ、取れなければ
+/// ブラウザの Cookie を保存して `initial-state` から取得する。
+///
+/// OAuth の途中で CDP のターゲットが変わるとイベントを取りこぼすため、
+/// イベントだけに頼らない。
+fn wait_token(b: &mut Browser, paths: &Paths, timeout: Duration) -> Result<Option<String>> {
+    let deadline = std::time::Instant::now() + timeout;
+    while std::time::Instant::now() < deadline {
+        let left = deadline
+            .saturating_duration_since(std::time::Instant::now())
+            .min(Duration::from_secs(5));
+        if let Some(tk) = b.wait_for_token(left, verify_token)? {
+            return Ok(Some(tk));
+        }
+        if let Ok(cookies) = b.cookies(&["https://n.loilo.tv", "https://loilonote.app"]) {
+            // 無効なセッションで保存済み Cookie を上書きしないよう、
+            // トークンが取れたときだけ保存する
+            if let Some(tk) = token_from_cookie_header(&cookie_header(&cookies)) {
+                save_cookies(paths, &cookies)?;
+                return Ok(Some(tk));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// 保存済み Cookie でアプリの初期HTMLを取得し、`initial-state` から
 /// `authToken` を取り出す（ブラウザを起動しない）
 fn token_from_session(paths: &Paths) -> Option<String> {
@@ -67,16 +91,19 @@ fn token_from_session(paths: &Paths) -> Option<String> {
     if cookies.is_empty() {
         return None;
     }
+    token_from_cookie_header(&cookie_header(&cookies))
+}
+
+fn token_from_cookie_header(cookie: &str) -> Option<String> {
+    if cookie.is_empty() {
+        return None;
+    }
     let http = reqwest::blocking::Client::builder()
         .user_agent(concat!("loilonote-rs/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(30))
         .build()
         .ok()?;
-    let res = http
-        .get(APP_URL)
-        .header("Cookie", cookie_header(&cookies))
-        .send()
-        .ok()?;
+    let res = http.get(APP_URL).header("Cookie", cookie).send().ok()?;
     if !res.status().is_success() {
         return None;
     }
@@ -221,14 +248,12 @@ pub fn login(paths: &Paths) -> Result<String> {
                 timeout_label(timeout)
             );
         }
-        let tk = b
-            .wait_for_token(Duration::from_secs(timeout), verify_token)?
-            .ok_or_else(|| {
-                anyhow!(crate::i18n::pick(
-                    "ログインを検知できませんでした（タイムアウト）",
-                    "Sign-in was not detected (timeout)"
-                ))
-            })?;
+        let tk = wait_token(&mut b, paths, Duration::from_secs(timeout))?.ok_or_else(|| {
+            anyhow!(crate::i18n::pick(
+                "ログインを検知できませんでした（タイムアウト）",
+                "Sign-in was not detected (timeout)"
+            ))
+        })?;
         token::save(paths, &tk)?;
         let cookies = b.cookies(&["https://n.loilo.tv", "https://loilonote.app"])?;
         save_cookies(paths, &cookies)?;
