@@ -11,48 +11,58 @@ permissions:
 
 jobs:
   build:
-    name: build ${{ matrix.asset }}
+    name: build ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
+          # macOS arm64 の hosted runner は混雑で取れないことがあるため、
+          # darwin は1ジョブで x64 と arm64 の両方をビルドする
           - os: macos-latest
-            target: aarch64-apple-darwin
-            asset: loilonote-darwin-arm64
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            asset: loilonote-darwin-x64
+            name: darwin
+            rust_targets: x86_64-apple-darwin,aarch64-apple-darwin
+            pairs: x86_64-apple-darwin:loilonote-darwin-x64 aarch64-apple-darwin:loilonote-darwin-arm64
           - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            asset: loilonote-linux-x64
+            name: linux-x64
+            rust_targets: x86_64-unknown-linux-gnu
+            pairs: x86_64-unknown-linux-gnu:loilonote-linux-x64
           - os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-            asset: loilonote-linux-arm64
+            name: linux-arm64
+            rust_targets: aarch64-unknown-linux-gnu
+            pairs: aarch64-unknown-linux-gnu:loilonote-linux-arm64
           - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            asset: loilonote-win32-x64.exe
+            name: windows-x64
+            rust_targets: x86_64-pc-windows-msvc
+            pairs: x86_64-pc-windows-msvc:loilonote-win32-x64.exe
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
-      - name: Build
-        run: cargo build --release --locked --target ${{ matrix.target }}
-      - name: Prepare asset
+          targets: ${{ matrix.rust_targets }}
+      - name: Build and prepare assets
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "${RUNNER_OS}" == "Windows" ]]; then
-            cp "target/${{ matrix.target }}/release/loilonote.exe" "${{ matrix.asset }}"
-          else
-            cp "target/${{ matrix.target }}/release/loilonote" "${{ matrix.asset }}"
-            chmod +x "${{ matrix.asset }}"
-          fi
+          for pair in ${{ matrix.pairs }}; do
+            target="${pair%%:*}"
+            asset="${pair##*:}"
+            echo "::group::$target -> $asset"
+            cargo build --release --locked --target "$target"
+            if [[ "${RUNNER_OS}" == "Windows" ]]; then
+              cp "target/$target/release/loilonote.exe" "$asset"
+            else
+              cp "target/$target/release/loilonote" "$asset"
+              chmod +x "$asset"
+            fi
+            echo "::endgroup::"
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.asset }}
-          path: ${{ matrix.asset }}
+          name: ${{ matrix.name }}
+          path: |
+            loilonote-*
+            !loilonote-*.dSYM
 
   release:
     needs: build
